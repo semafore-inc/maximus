@@ -10,7 +10,7 @@ from maximus_server.joining import OneSpeech, Part
 from maximus_server.rules import open_negation
 from maximus_server.runtime import Options
 
-BAR = 'click 500 300 button "Bar"\n'
+BAR = 'click 500 300 tab "Bar"\n'
 DELETE = 'click 5 5 button "Delete files"\n'
 OPEN = 'open "Notes"\n'
 
@@ -412,7 +412,7 @@ def test_very_late_words_during_work_use_a_number_that_is_not_settled():
         assert ("ignored", 2) in tasks(s)
         s.session.spoken(part(1, "no make it a pie chart", "final"))
 
-    s = play(scene, [BAR, 'click 5 5 button "Pie"\n'], obey=False)
+    s = play(scene, [BAR, 'click 5 5 tab "Pie"\n'], obey=False)
     assert [(a["target"]["label"], a["ask"]) for a in s.actions] == [("Bar", 1), ("Pie", 1)]
 
 

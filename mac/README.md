@@ -341,6 +341,11 @@ What you say leaves this Mac in one of two ways, and Settings says under Privacy
   leaves only if no newer one comes, because then nothing has changed. A core that does not know this field yet ignores it.
 - **A server that cannot hear** can say so with `"voice": false` in `maximus.ready`. That matters only without the download for speech. The microphone then
   goes off, the bar says it once, and it comes on by itself when a later connection can hear.
+- **A server that stops hearing** says so with `maximus.voice`, and also when it can hear again. The microphone shows "No voice" and nothing goes out as speech.
+  A sentence that was under way counts as cut off. If you had the microphone on, it comes back by itself, but not for the rest of that sentence. The bar
+  only explains it if you have spoken or pressed Talk, so whoever types sees no warning. With the download for speech, none of this matters.
+- **While the server does not hear,** in either case, the microphone can still be turned off, with both buttons and with Command and D. It then shows "Mic off" and stays
+  off when the server can hear again. Another press wants it on again, and the bar says why nobody hears you.
 - **Stop always arrives.** If Maximus ends a connection itself, the server might miss what the core said just before. So the next connection
   begins with the results of steps, `stop` and "clear memory" that may not have arrived, in their order and once each. They say what happened, and hearing them twice
   changes nothing. If that connection ends as well, they go along to the one after it, up to ten times. It is the same if the client library ends a connection,
@@ -566,12 +571,13 @@ without a mouse.
 - After a lost connection in the middle of a task, a server with the live view cannot see whether the last step worked. It says so and ends the task. It does not
   repeat the step. A server with the live view deletes its pictures when a connection ends, so it has none from before the step to compare with.
 - An answer without any step may not be shown: the server sends it before it names the task, and the core shows only answers for a task it knows.
-- Speaking needs a server that turns sound into words. If it says that it cannot, the bar shows "No voice", and Talk cannot be pressed. An older server
+- Speaking needs a server that turns sound into words. If it says that it cannot, the bar shows "No voice", and a press only turns that wish off and on. An older server
   does not say whether it can.
 - If the server gives a request up, the bar says "Not finished" and names it. "Ask again" only puts your words back into the field, because some of the
   request may have been done already. If the server cannot tell whether a step worked, it says so, and the bar goes back to "Ready".
-- The bar moves off the place that Maximus is about to press, and comes back after the work. It does not know where a control is that Maximus only types
-  into, so it can still cover that one from your sight. The keys reach the control all the same.
+- The bar moves off the place that Maximus is about to press, and comes back after the work. Before Maximus types,
+  it also leaves the field as far as it can. A field as large as the screen stays covered in one corner, and the bar does not know where in it the words appear.
+  While it asks about such a step, it stays where it is.
 - The details of a question list the window's selected rows, fields, choices and all its text, as far as the app tells macOS about them. It says that it
   can miss others: a colour or a picture without a name, for example, is not noticed. A text that is too long is cut. The card then says that a part was not read, and the details say how much. They also get a code made
   from the whole text, so any change asks again.

@@ -200,6 +200,10 @@ Messages between the server and the device follow the [contract](../contract/REA
   They block too much rather than too little, and are only a backstop behind the model and the question on the device.
 - **The device alone decides which step needs a yes.** It reads the real control, and its rules do not depend on the
   language. The server has no list of its own for that, and does not ask in its place.
+- **Only what should change nothing starts before the sentence is over:** opening an app, scrolling, putting the caret
+  into a field, choosing a row or a tab, opening a menu. The kind of step and the kind of control decide that, never what
+  the control is called, so it holds in every language. Buttons, links, menu items, typing and keys wait for the end. The
+  model says what kind a control is, and may be wrong. The device knows the real one and judges the step again.
 - **The work goes on while the person speaks.** More words alone stop nothing. Words that may limit or change the request,
   such as "but not" or "wait", hold every step until the model has read them. After a "no, wait" or a "don't", a step that
   the device cannot have begun is taken back at once. A text that is being typed goes on. If the step had run all the
@@ -222,7 +226,8 @@ Messages between the server and the device follow the [contract](../contract/REA
   it, as in a dialog that asks once more. For that, the names of the controls have to be known, and all others have to
   be where they were. That happens once after a step, so a list that grows does not go on for ever. For an app that
   does not send `serious`, words such as "Send" on the control have to do. If a result got lost with the connection,
-  the step counts as serious.
+  the step counts as serious. If the result still comes and says that it was not, an open question goes away and the
+  work goes on.
 - **Any other step goes out as often as the task needs, if the one before had an effect.** Three buttons "Remove" are three
   steps, because they are in three places. "+" may be clicked ten times, each time as soon as the last one shows, and
   nobody is asked. What counts is the picture that the model saw when it wrote the step again. If the effect came later,
@@ -385,6 +390,10 @@ Messages between the server and the device follow the [contract](../contract/REA
 
 Pictures, sound, words and typed text stay in memory. Nothing is written to disk, and logs hold only counts, times, kinds of steps and reasons:
 never a text, a label or the name of an app.
+`maximus.answers` has one line for each answer of the model: what kind it was, such as a step or "wait", how long it took, what
+set it off, and how far the last step was. So a log shows which answers led to nothing.
+`maximus.steps` has one for each step. If its result shows that the person was asked first, the line has their yes or no, and whether that
+was about a serious name, a name that nobody could read, a key, a text, a drag, an app or something else.
 In the live view, a picture is deleted after ten seconds, except for these. They too are only in memory:
 
 - The newest one, for as long as nothing on the screen changes, because no other comes.

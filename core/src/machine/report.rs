@@ -255,6 +255,7 @@ impl Core {
         let left = limit.saturating_sub(self.silent_ms);
         let due = [
             first,
+            self.held_by_voice(),
             carries_on,
             self.asks.next_due(self.settings.request_wait_ms, self.is_silent()),
             self.silence_counts().then(|| self.now.saturating_add(left)),

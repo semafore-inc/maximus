@@ -83,8 +83,12 @@ import SwiftUI
         let stopped = Self.model()
         stopped.session.setMicrophone(on: true)
         stopped.session.stop()
+        let (silent, deaf, _) = Self.pretendServer()
+        silent.session.setMicrophone(on: true)
+        deaf.onEvent?(.ready(["v": 1, "epoch": 1]))
+        deaf.onEvent?(.voice(false))
         let extra = [
-            ("bar-stopped-microphone-on", bar(stopped, dark)),
+            ("bar-stopped-microphone-on", bar(stopped, dark)), ("bar-stopped-hearing", bar(silent, dark)),
             ("bar-long-answer", bar(talkative, dark)),
         ]
         let links: [(String, LinkState, Bool)] = [

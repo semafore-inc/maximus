@@ -87,6 +87,8 @@ public final class OwnPanel: NSPanel {
     /// Where the bar went because Maximus needs what is below, and the points that have to stay free.
     private var away: BarSpot?
     private var aims: [NSPoint] = []
+    /// What Maximus types into.
+    private var field: NSRect?
     private let isSeen: (NSWindow) -> Bool
 
     /// - Parameter isSeen: whether any of the window is on a screen. Tests answer for themselves.
@@ -120,6 +122,7 @@ public final class OwnPanel: NSPanel {
         ]
         model.lookAtBar = { [weak self] in self?.look() }
         model.makeWay = { [weak self] in self?.makeWay(for: $0, on: $1) ?? false }
+        model.leaveField = { [weak self] in self?.leave($0) }
         watchQuestion()
         look()
     }
@@ -179,7 +182,9 @@ public final class OwnPanel: NSPanel {
     public func settle() {
         guard !dragged, let area = (panel.screen ?? NSScreen.main)?.visibleFrame else { return }
         let home = model.settings.corner, size = panel.frame.size
-        let spot = BarSpot.choose(home: home, now: away, size: size, in: area, clearOf: aims)
+        // A bar that moved off a field while it asks would jump just as the person presses.
+        let staysPut = field != nil && model.session.approval != nil
+        let spot = staysPut ? away ?? BarSpot(corner: home) : BarSpot.choose(home: home, now: away, size: size, in: area, clearOf: aims, field: field)
         away = spot == BarSpot(corner: home) ? nil : spot
         let frame = spot.frame(of: size, in: area)
         panel.setFrameTopLeftPoint(NSPoint(x: frame.minX, y: frame.maxY))
@@ -191,10 +196,18 @@ public final class OwnPanel: NSPanel {
     private func makeWay(for points: [ScreenPoint], on display: Int) -> Bool {
         // Display 1 is the main one, whose menu bar is where macOS begins to count.
         guard display == 1, let screen = NSScreen.screens.first?.frame else { return false }
+        field = nil
         aims = points.map { NSPoint(x: screen.minX + $0.x / 1000 * screen.width, y: screen.maxY - $0.y / 1000 * screen.height) }
         let before = panel.frame.origin
         settle()
         return panel.frame.origin != before
+    }
+
+    /// Keys reach a field below the bar as well, but the person wants to see what is typed. The field can be on any display.
+    private func leave(_ frame: CGRect) {
+        guard let screen = NSScreen.screens.first?.frame else { return }
+        (aims, field) = ([], BarSpot.turned(frame, under: screen))
+        settle()
     }
 }
 

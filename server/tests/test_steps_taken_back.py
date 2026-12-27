@@ -69,7 +69,7 @@ def test_the_person_is_not_asked_a_second_time(status, before):
         await asyncio.sleep(1)
         assert s.states[-1][0] == "failed"
 
-    answers = ['click 500 300 button "Blue"', SEND] if before else [SEND]
+    answers = ['click 500 300 tab "Blue"', SEND] if before else [SEND]
     s = play(scene, answers, then=SEND, seconds=400)
     assert s.labels == (["Blue", "Send"] if before else ["Send"])
     assert s.said == [WAITS, TOO_LONG]

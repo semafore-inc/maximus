@@ -186,7 +186,10 @@ def open_negation(text: str) -> str:
 
 
 def needs_finished_speech(action: Action) -> bool:
-    """Whether an action is of a kind that must not start from half a sentence."""
+    """Whether a step may send, delete or end something, going by English words.
+
+    This only counts for a step that comes twice. What may start early is in ``harmless.py``.
+    """
     if action.keys is not None:
         # Return and space press whatever has the focus, which may be "Send".
         return action.keys[-1] in ("enter", "space") or KEYS.get(action.keys) in RISKY_VERBS

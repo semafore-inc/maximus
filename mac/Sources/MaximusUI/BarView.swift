@@ -66,7 +66,9 @@ public struct BarView: View {
             // Nobody has to hear the same words again because something else in the window changed.
             if let new, !session.canSayYes || old == new { announce("\(session.approvalChanged ? "This changed" : words.state). \(new.spoken)") }
         }
-        .onChange(of: session.problem) { _, problem in announce(problem ?? "") }
+        .onChange(of: session.problem) { old, problem in
+            announce(problem ?? (session.isHeardAgain(after: old) ? HeardHere.hearsAgain : ""))
+        }
         .onChange(of: model.missing) { _, missing in announce(missing?.words(for: model.permissions.appName) ?? "") }
         .onChange(of: model.notice) { _, notice in announce(notice ?? "") }
         .onChange(of: session.isPaused) { announce(session.looking.words) }
@@ -127,13 +129,12 @@ public struct BarView: View {
         let iconOnly = button == .talk || button == .mute || button == .settings
         Button { model.press(button) } label: {
             if iconOnly {
-                Image(systemName: button == .mute ? "waveform" : button.icon)
+                Image(systemName: button == .mute && !session.isUnheard ? "waveform" : button.icon)
             } else {
                 Label(button.words, systemImage: button.icon).labelStyle(.titleAndIcon)
             }
         }
         .buttonStyle(PillButton(kind: kind(button), iconOnly: iconOnly))
-        .disabled(button == .talk && hasNoVoice)
         .help(help(button))
         .accessibilityLabel(help(button))
     }
@@ -141,6 +142,7 @@ public struct BarView: View {
     private func kind(_ button: BarButton) -> PillButton.Kind {
         switch button {
         case .stop: .dark
+        case .mute where session.isUnheard: .plain
         case .mute, .review, .retry, .restart: .hot
         default: .plain
         }
@@ -152,6 +154,7 @@ public struct BarView: View {
     private func help(_ button: BarButton) -> String {
         switch button {
         case .talk where hasNoVoice: session.cannotHear
+        case .mute where session.isUnheard: "\(session.cannotHear) Press to turn the microphone off"
         case .talk: "Talk. The microphone stays on until you mute it"
         case .mute: "Mute the microphone"
         case .stop: "Stop. Escape twice does the same"
@@ -184,7 +187,7 @@ public struct BarView: View {
                     .foregroundStyle(session.microphone == .on ? Look.hotText : Look.quiet).fixedSize()
                     .contentShape(.rect)
             }
-            .buttonStyle(.plain).disabled(hasNoVoice)
+            .buttonStyle(.plain)
             .help(session.isVoiceOn ? help(.mute) : help(.talk))
             .accessibilityHint(session.isVoiceOn ? help(.mute) : help(.talk))
         }

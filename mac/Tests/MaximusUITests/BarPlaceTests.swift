@@ -50,6 +50,55 @@ import Testing
         #expect(place([NSPoint(x: 720, y: 435)], size: NSSize(width: 1400, height: 860)) == BarSpot(corner: .centre))
     }
 
+    // MARK: A field that Maximus types into
+
+    private func covers(_ spot: BarSpot, _ field: NSRect, in area: NSRect) -> Bool { spot.frame(of: size, in: area).intersects(field) }
+
+    @Test func itLeavesAFieldAtAnyEdge() {
+        let fields = [
+            "top": NSRect(x: 500, y: 830, width: 400, height: 30), "right": NSRect(x: 1100, y: 820, width: 340, height: 40),
+            "bottom": NSRect(x: 400, y: 5, width: 600, height: 40), "wide": NSRect(x: 0, y: 830, width: 1440, height: 30),
+        ]
+        for (name, field) in fields {
+            for home in BarCorner.allCases {
+                for now in [nil, BarSpot(corner: .centre, isAtBottom: true), BarSpot(corner: .right)] {
+                    let spot = BarSpot.choose(home: home, now: now, size: size, in: area, clearOf: [], field: field)
+                    #expect(!covers(spot, field, in: area), "\(name), from \(home)")
+                }
+            }
+        }
+        #expect(BarSpot.choose(home: .left, now: nil, size: size, in: area, clearOf: [], field: fields["right"]) == BarSpot(corner: .left), "not in the way")
+    }
+
+    @Test func ofALargeFieldItCoversAsLittleAsItCan() {
+        let page = NSRect(x: 0, y: 0, width: 1000, height: 870)
+        #expect(BarSpot.choose(home: .left, now: nil, size: size, in: area, clearOf: [], field: page) == BarSpot(corner: .right))
+        #expect(BarSpot.choose(home: .left, now: nil, size: size, in: area, clearOf: [], field: area) == BarSpot(corner: .left), "nothing is better")
+    }
+
+    /// One to the left of the main display and higher up, as macOS counts it for Accessibility and for windows.
+    @Test func aFieldOnASecondDisplayCounts() {
+        let main = NSRect(x: 0, y: 0, width: 1440, height: 900), second = NSRect(x: -1920, y: 300, width: 1920, height: 1080)
+        let field = BarSpot.turned(CGRect(x: -1200, y: -470, width: 500, height: 30), under: main)
+        #expect(field == NSRect(x: -1200, y: 1340, width: 500, height: 30))
+        let bar = { (area: NSRect) in BarSpot.choose(home: .centre, now: nil, size: self.size, in: area, clearOf: [], field: field) }
+        #expect(covers(BarSpot(corner: .centre), field, in: second) && !covers(bar(second), field, in: second))
+        #expect(bar(main) == BarSpot(corner: .centre), "a bar on the main display stays")
+    }
+
+    @Test func theWindowLeavesTheFieldAndComesBackAfterTheWork() throws {
+        let (model, _, _) = Snapshots.pretendServer()
+        let bar = BarWindow(model: model, isSeen: { _ in true })
+        bar.fit()
+        bar.settle()
+        let screen = try #require(NSScreen.screens.first).frame, home = bar.panel.frame
+        let below = NSRect(x: home.midX - 50, y: home.midY - 10, width: 100, height: 20)
+        let leave = try #require(model.session.onField), aim = try #require(model.session.onAim)
+        leave(BarSpot.turned(below, under: screen))
+        #expect(!bar.panel.frame.intersects(below))
+        #expect(aim([], 1) && bar.panel.frame == home)
+    }
+
     /// The window is made and moved here, but never put on the screen.
     @Test func theWindowMovesBeforeAStepAndComesBackAfterTheWork() throws {
         let (model, link, _) = Snapshots.pretendServer()

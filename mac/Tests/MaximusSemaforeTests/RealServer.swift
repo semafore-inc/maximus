@@ -27,6 +27,8 @@ final class RealServer: @unchecked Sendable {
     var takesAreas: Bool { lines.first?["areas"]?.bool ?? false }
     /// Only a newer server says whether it can hear.
     var saysVoice: Bool { lines.first?["voice"]?.bool ?? false }
+    /// Only a newer one says it also when that changes.
+    var saysWhenItStopsHearing: Bool { lines.first?["stops"]?.bool ?? false }
     /// Only a newer one takes pictures while nobody asks for anything.
     var hasLiveView: Bool { lines.first?["liveView"]?.bool ?? false }
     /// What the core told it that pictures come for.
@@ -59,6 +61,9 @@ final class RealServer: @unchecked Sendable {
         // `waitUntilExit` can miss the end and then waits for ever.
         if ended.wait(timeout: .now() + 5) == .timedOut { kill(process.processIdentifier, SIGKILL) }
     }
+
+    /// Its recogniser fails, or works again.
+    func hears(_ works: Bool) throws { try input.fileHandleForWriting.write(contentsOf: Data("{\"hearing\": \(works)}\n".utf8)) }
 
     /// Takes nothing from the network any more, as when the connection is stuck.
     func freeze() { kill(process.processIdentifier, SIGSTOP) }
@@ -112,6 +117,8 @@ struct TookTooLong: Error {}
     let session: Session
     /// When each kind of event came from the server.
     var actions: [ContinuousClock.Instant] = []
+    /// The server has said what it can do.
+    private(set) var isReady = false
 
     init(_ place: ServerPlace, token: ServerToken? = nil, speed: ActionSpeed = .fast, settings: JSONValue = [:], hearing: (any WordHearing)? = nil) {
         let computer = PracticeComputer(world: world, clock: clock)
@@ -124,6 +131,7 @@ struct TookTooLong: Error {}
         link.onEvent = { [unowned self] event in
             if case .action = event { actions.append(.now) }
             pass?(event)
+            if case .ready = event { isReady = true }
         }
     }
 

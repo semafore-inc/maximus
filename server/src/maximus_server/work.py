@@ -339,22 +339,6 @@ class Worker(Tidier):
         self._after(current)
         self._maybe_check()  # one may have waited for this answer
 
-    def _do_not_wait(self) -> None:
-        """New words came. If the model has not answered at all for a while, it is asked again with them."""
-        turn = self._turn
-        if turn is not None and turn.silent:
-            wait = max(0.0, turn.at + self.options.silent - self._now())
-            asyncio.get_running_loop().call_later(wait, self._stop_waiting, turn)
-
-    def _stop_waiting(self, turn: Turn) -> None:
-        if self._turn is not turn or not turn.silent or self.task is None:
-            return
-        if not self._briefing.has_new_text(self._transcript, self.task.utterances):
-            return
-        self.counters["silent"] += 1
-        self._replace_work("silent")
-        self._poke()
-
     @property
     def _decide(self) -> str:
         """What a model is told that waits although nothing more will be said."""
@@ -724,7 +708,7 @@ class Worker(Tidier):
                 turn.wrote = (*turn.wrote, action)
                 self._told_no = False
             held = not action.draws and self._older_runs()
-            if held or self._gate.queue or (self._unfinished and self._must_hear_all(action)):
+            if held or self._gate.queue or self._must_hear_all(action, frame):
                 self._gate.queue.append((action, frame))
             else:
                 self._send(action, frame, publish)
@@ -751,7 +735,7 @@ class Worker(Tidier):
             return
         if self._older_runs():
             return
-        while self._gate.queue and not (self._unfinished and self._must_hear_all(self._gate.queue[0][0])):
+        while self._gate.queue and not self._must_hear_all(*self._gate.queue[0]):
             action, frame = self._gate.take()
             objection = self._gate.objection(action, frame, self._refused_verbs())
             if objection is not None:
@@ -786,7 +770,7 @@ class Worker(Tidier):
         ask = self._asks.current
         message = m.action_message(
             self.epoch, self.task.id, self.task.rev, name, frame.number, frame.display, action,
-            from_partial=step.partial, ask=ask,
+            from_partial=self._from_half, ask=ask,
         )  # fmt: skip
         self._asks.sent(ask)
         self._gate.sent(action)

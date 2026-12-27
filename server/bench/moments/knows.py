@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncGenerator, Mapping
+from dataclasses import replace
 
 from maximus_server.conversation import Conversation, Picture
 from maximus_server.models import End
@@ -57,7 +58,8 @@ class Knows:
             except asyncio.CancelledError:
                 self.dropped += 1
                 raise
-            answer = self._act(read_back(conversation))
+            newest = Conversation((conversation.messages[0], conversation.messages[-1]))
+            answer = self._act(read_back(conversation), read_back(newest).said)
             self.empty += answer == "wait"
             yield answer
         yield End(True)
@@ -65,7 +67,21 @@ class Knows:
     async def warm(self, conversation: Conversation) -> None:
         """Nothing to prepare."""
 
-    def _act(self, known: Known) -> str:
+    def _act(self, known: Known, news: tuple[str, ...]) -> str:
+        """Its answer. Words for somebody else are none of its business, and it goes on with the rest."""
+        ours = tuple(said for said in known.said if not self._is_for_others(said))
+        if ours == known.said:
+            return self._go_on(known)
+        rest = self._go_on(replace(known, said=ours, finished=True)) if ours else "wait"
+        # Once is enough. The next "ignore" would leave out the words before those, which are the request.
+        if not news or not self._is_for_others(news[-1]):
+            return rest
+        return "ignore" if rest == "wait" else f"ignore\n{rest}"
+
+    def _is_for_others(self, said: str) -> bool:
+        return bool(said) and any(said in one for one in self._request.beside)
+
+    def _go_on(self, known: Known) -> str:
         heard = set(" ".join(known.said).split())
         look = self._looks.get(known.picture, Look())
         request = self._request

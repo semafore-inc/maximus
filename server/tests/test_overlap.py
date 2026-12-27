@@ -8,7 +8,7 @@ from stage import play
 from maximus_server import messages as m
 from maximus_server.joining import Part
 
-BAR = 'click 500 300 button "Bar"\n'
+BAR = 'click 500 300 tab "Bar"\n'
 SEND = 'click 5 5 button "Send"\n'
 DELETE = 'click 5 5 button "Delete"\n'
 UNHEARD = "I did not hear all of that. Please say it again."
