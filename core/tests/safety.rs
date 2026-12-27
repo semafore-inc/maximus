@@ -175,7 +175,7 @@ fn off_limits_is_refused() {
 }
 
 #[test]
-fn characters_that_cannot_be_seen_tell_no_two_controls_apart() {
+fn characters_that_cannot_be_seen_hide_nothing_serious() {
     let named = |hint: &str, real: &str| {
         decision(json!({"kind":"click","x":1,"y":1,"target":{"label":hint}}), json!({"label":real,"role":"button"}))
     };
@@ -187,25 +187,20 @@ fn characters_that_cannot_be_seen_tell_no_two_controls_apart() {
     assert_eq!(named("Send now", "Send\u{200b}now"), "ask");
     for (hint, real) in [
         ("Save", "Delete\u{200b}"),
+        ("Save", "De\u{200b}lete"),
+        ("Save", "D\u{ad}elete"),
         ("Sa\u{200b}ve draft", "Delete draft"),
-        ("Bold", "Bo\u{200b}lder"),
-        ("Bold", "B old"),
-        ("Bold\\u{200b}", "Italic\u{200b}"),
     ] {
-        assert_eq!(named(hint, real), "stale", "{hint:?} for {real:?}");
+        assert_eq!(named(hint, real), "ask", "{hint:?} for {real:?}");
     }
 }
 
 #[test]
-fn a_target_that_is_gone_or_different_is_stale() {
-    let wrong = decision(
-        json!({"kind":"click","x":1,"y":1,"target":{"label":"Save draft"}}),
-        json!({"label":"Delete draft","role":"button"}),
-    );
+fn a_target_that_is_gone_is_stale() {
     let rows = [
         ("gone", click(json!({"label":"Bar","role":"button","found":false}))),
-        ("different", wrong),
         ("nowhere to type", typing("x", json!({"found":false}))),
+        ("typed on a button", typing("y", json!({"role":"button","label":"Bar"}))),
     ];
     check(&rows, "stale");
 }
@@ -296,7 +291,6 @@ fn ordinary_keys_and_typing_run() {
         ("open a file", key(&["cmd", "o"], json!({"role":"row","label":"Budget.pdf","app":"Finder"}))),
         ("a mail into the bin", key(&["delete"], json!({"role":"row","label":"a","app":"Mail"}))),
         ("single key shortcut", key(&["e"], json!({"role":"web area","label":"Inbox","app":"Safari"}))),
-        ("typed on a button", typing("y", json!({"role":"button","label":"Bar"}))),
         ("an app in spotlight", key(&["return"], json!({"role":"search field","app":"Spotlight","value":"Notes"}))),
         ("typed address", typing("example.org\n", json!({"role":"text field","app":"Safari","browser_ui":true}))),
         ("lines in a mail", typing("Hi\n\nBye", json!({"role":"text area","app":"Mail"}))),

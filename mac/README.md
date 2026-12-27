@@ -151,10 +151,15 @@ Nobody has to sign in for "This Mac" or for a server of their own. `Sources/Maxi
 - **A server that is starting.** With a large model the first start can take more than half an hour. The bar says "Maximus is starting", with the rough
   time if the service knows it, and asks again as often as the service says. None of this counts as a failure, and it uses up nothing of the day. It
   goes on until the server is there, the screen is locked, or you press Stop or Pause. If you only opened the bar and asked for nothing, it ends after five
-  minutes, because a start costs whoever runs the server. With the live view on, it goes on. The microphone goes off meanwhile and comes back by itself. What you typed more than a
-  minute before the server is ready is not sent: the bar asks you to say it again, since you may be doing something else by then.
+  minutes, because a start costs whoever runs the server. With the live view on, it goes on. The microphone goes off meanwhile and comes back by itself. What you typed is sent
+  once the server is ready. If that takes three minutes or longer, it is not sent, since you may be doing something else by then, and its words are back in
+  the field. What you said aloud is not kept: the bar asks you to say it again.
   The bar also says when all places are taken, when the server cannot start, and when somebody else needed your place. The last one comes back when
   you use Maximus, or after five minutes. The section "Before a session is open" of the contract has the messages.
+- **A machine that has to start first.** After a quiet time no machine runs for your own app at Semafore, and starting one took 80 to 100 seconds. Semafore
+  holds the call meanwhile, and the app waits up to two and a half minutes for it. The bar says "Waiting for Semafore. If Maximus has to start there, this can
+  take up to 2 minutes", and Stop ends the wait. Then the app calls once more, and four minutes after the start it stops and offers Retry. A wrong key, a missing app
+  or no free place shows at once. A server on this Mac or one of your own has 10 seconds to answer, as before.
 - **Settings** shows the Macs that are signed in, removes them, signs out, and deletes everything at the service. Signing out works without the
   service too. Deleting does not, so the key stays until it has worked.
 
@@ -377,8 +382,8 @@ uses the same files. Without them, `LocalHearing.isPossible()` is false, and peo
   too, take the sound and answer "yes". So for each sentence, the app checks that the program that it has started has the other end
   of the connection. Before that, no sound goes out and no word counts. If somebody else has it, the app starts its program again on
   another port.
-- **It ends with the app,** also if that crashes. If it ends by itself, it is started again. If it keeps failing, each start waits
-  longer, up to 10 minutes.
+- **It ends with the app,** also if that crashes. If it ends by itself, or leaves two sentences in a row without an answer for 4 seconds
+  each, it is started again. If it keeps failing, each start waits longer, up to 10 minutes.
 
 The tests use a made-up program. Only this one starts the real one, which takes about 420 MB of memory. It needs a sound file of
 16 kHz, and prints how long the words take:

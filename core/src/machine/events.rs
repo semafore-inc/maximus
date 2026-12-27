@@ -3,6 +3,7 @@
 use serde_json::Value;
 
 use super::asks::{Asks, Source};
+use super::report::Known;
 use super::{ANEW_LIMIT_MS, MAX_WAITING, Pointer, READY, Stage, Task, TaskState};
 use super::{Core, ESCAPE_WINDOW_MS, Ending, Item, MAX_DENIED, MAX_DISPLAYS, MAX_PAST_TASKS, MAX_PICTURED};
 use crate::action::{self, Action, Kind};
@@ -97,9 +98,11 @@ impl Core {
         self.out.insert(0, effect::release_all());
         if let Some(running) = self.running.take() {
             self.remember_uncertain(running.likeness);
-            self.settle(&running.action.id, Ending::Unknown, "stopped");
+            self.settle_with(&running.action.id, Ending::Unknown, "stopped", &running.known);
         }
         self.cancel_waiting("stopped");
+        self.turned_back = None;
+        self.all_turned_back.clear();
         self.epoch = self.epoch.saturating_add(1);
         self.asks.settle_all();
         self.task = None;
@@ -130,7 +133,11 @@ impl Core {
             self.silent_ms = 0;
         }
         self.ask_again = false;
+        // It was for the request before.
+        self.turned_back = None;
+        self.queue.iter_mut().for_each(|item| item.insists = None);
         if on_purpose {
+            self.all_turned_back.clear();
             self.denied.clear();
         }
         if self.names_used_up() {
@@ -535,8 +542,8 @@ impl Core {
             action::name(message.get("id")).and_then(|id| Some((self.names.get(&short_hash(&id))?, id)))
         {
             // Seen before. It never runs again, but the server may have missed how it ended.
-            if let (Some(ending), id) = (*known.0, known.1) {
-                self.send_result(&id, ending, "already_ended");
+            if let (Some((ending, serious)), id) = (*known.0, known.1) {
+                self.send_result_with(&id, ending, "already_ended", &Known { serious, ..Known::default() });
             }
             return;
         }
@@ -558,7 +565,7 @@ impl Core {
     /// Answers an action that is not accepted. Its name is used up, so a copy cannot run later.
     fn turn_down(&mut self, id: &str, ending: Ending, reason: &str) {
         if !self.names_used_up() {
-            self.names.insert(short_hash(id), Some(ending));
+            self.names.insert(short_hash(id), Some((ending, None)));
         }
         self.send_result(id, ending, reason);
     }
@@ -622,15 +629,17 @@ impl Core {
         self.live.come_back();
         if matches!(action.kind, Kind::Draw { .. } | Kind::Clear { .. }) {
             self.out.push(effect::overlay(&action));
-            self.settle(&action.id, Ending::Done, "");
+            self.settle_with(&action.id, Ending::Done, "", &Known { serious: Some(false), ..Known::default() });
             return;
         }
         let pictured = self.pictured.get(&(action.frame, action.display)).cloned();
         if action.ask == Some(self.asks.newest()) {
             self.release_held();
         }
+        let insists = self.turned_back.take().filter(|before| before.is_near(action.spot()));
         self.queue.push_back(Item {
             action,
+            insists,
             arrived: self.now,
             stage: READY,
             approved: None,

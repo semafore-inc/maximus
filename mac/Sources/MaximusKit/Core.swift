@@ -51,7 +51,9 @@ public enum CoreEvent: Sendable, Equatable {
     case screen(paused: Bool, available: Bool)
     /// `check` is the number of the look this answers, so that an old reading never passes for a new one. `front` is the app
     /// in front at that look.
-    case targetChecked(id: String, check: Int? = nil, ControlReading, ReadingNames = ReadingNames(), front: String? = nil)
+    /// `moved` says whether the spot looks different from the picture that the step was based on, if that is known.
+    case targetChecked(
+        id: String, check: Int? = nil, ControlReading, ReadingNames = ReadingNames(), front: String? = nil, moved: Bool? = nil)
     /// Where the person's own pointer is, or nothing over an app that they hid.
     case pointer(ScreenPoint?, display: Int)
     /// `frame` is the last picture that was taken before the step's input ended, and for keys and text before the last key went
@@ -84,9 +86,10 @@ public enum CoreEvent: Sendable, Equatable {
         case .say(let message): ["event": "say", "message": message]
         case .seen(let message): ["event": "seen", "message": message]
         case .screen(let paused, let available): ["event": "screen", "paused": .bool(paused), "available": .bool(available)]
-        case .targetChecked(let id, let check, let reading, let names, let front):
+        case .targetChecked(let id, let check, let reading, let names, let front, let moved):
             .fields(reading.json(names).merging([
                 "event": "target_checked", "id": .string(id), "check": check.map { .number(Double($0)) }, "front": front.map(JSONValue.string),
+                "moved": moved.map(JSONValue.bool),
             ]) { $1 })
         case .pointer(let point, let display):
             .fields([
@@ -176,14 +179,17 @@ public struct TargetCheck: Sendable, Equatable, Identifiable {
     public let target: Target?
     /// Counts the looks. It goes back with the answer.
     public let check: Int?
+    /// The picture that the step was based on.
+    public let frame: Int?
     /// For `open_app`: which app would open under this name. Nothing is opened by looking.
     public let app: String?
     /// The step needs a yes, so the window has to be read whatever the control is.
     public var needsWindow = false
     public init(
         id: String, display: Int, point: ScreenPoint?, end: ScreenPoint? = nil, target: Target?, check: Int? = nil,
-        app: String? = nil
+        frame: Int? = nil, app: String? = nil
     ) {
+        self.frame = frame
         self.app = app
         self.check = check
         self.end = end
@@ -228,7 +234,7 @@ public enum CoreEffect: Sendable, Equatable {
                 TargetCheck(
                     id: try need("id"), display: json["display"]?.int ?? 1, point: point("x", "y"),
                     end: point("x2", "y2"), target: Target(json["target"]), check: json["check"]?.int,
-                    app: json["app"]?.string
+                    frame: json["frame"]?.int, app: json["app"]?.string
                 ))
         case "perform": self = .perform(id: try need("id"), try action())
         case "draw": self = .draw(try action())

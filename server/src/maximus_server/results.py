@@ -11,6 +11,7 @@ from .seeing import Frame
 from .stuck import Stuck
 from .tasks import Step, could_not, describe, told
 from .trying import FIELD_UNKNOWN, SCREEN_MOVED, needs_a_field
+from .turned_back import note_turned_back
 
 #: How often to look whether the person has finished speaking, before they are told something.
 LISTENS_S = 0.25
@@ -54,6 +55,7 @@ class Results(Stuck):
             self._past = {name: past for name, past in self._past.items() if name != step.id}
             return
         self._last_result = self._now()
+        note_turned_back(step, result)
         if ended.astray or ended.serious:
             self._wanted_again |= {ended.id}  # the check looks where the text is, or whether it is out
         self._remember_words(ended.id)

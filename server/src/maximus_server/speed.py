@@ -13,9 +13,9 @@ from dataclasses import dataclass, replace
 
 from . import messages as m
 from .models import End
+from .overtaken import Overtaken
 from .runtime import Publish
 from .seeing import Frame
-from .work import Worker
 
 log = logging.getLogger("maximus.speed")
 
@@ -42,7 +42,7 @@ class _Request:
         return None if self.step is None else self.step - self.asked
 
 
-class Timed(Worker):
+class Timed(Overtaken):
     """Takes the times. Questions while the server only watches the screen do not count."""
 
     _timed: _Request | None = None
