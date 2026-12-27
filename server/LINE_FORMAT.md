@@ -141,6 +141,7 @@ Requests that only show something need no check.
 ## The question about messages
 
 With `MAXIMUS_DIRECT_MESSAGES`, the first `message` line of a request leads to a question to the same model as the check. It
-holds what the person said for this request, one JSON string for each sentence, and no picture, step or name from the screen. The
+holds the lasting wishes, and what the person said for this request, with a line `person: "..."` for each sentence. Before it stands
+`question: "..."` if the computer had asked them something. There is no picture, step or name from the screen in it. The
 answer is one `message "TO" "TEXT"` for each message that is to go out now, or `none`. If it holds anything else, or did
 not come to its end, it counts as `none`.

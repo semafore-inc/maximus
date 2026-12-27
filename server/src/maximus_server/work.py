@@ -764,9 +764,10 @@ class Worker(Tidier):
         elif not self._way_out.named(self.epoch, self.task.id, self._asks.current):
             self._announce(publish)
         name = self._ids.action()
+        requested = self._requested(name, action, frame)
         step = Step(
             name, m.Ids.short(name), self.task.id, self.task.rev, action, frame.number, sent=self._now(),
-            partial=self._unfinished, answer=self.counters["asked"],
+            partial=self._unfinished, answer=self.counters["asked"], requested=requested is not None,
         )  # fmt: skip
         if action.ids is not None:
             known = {s.short: s.id for s in self.steps.values()}
@@ -774,7 +775,7 @@ class Worker(Tidier):
         ask = self._asks.current
         message = m.action_message(
             self.epoch, self.task.id, self.task.rev, name, frame.number, frame.display, action,
-            from_partial=self._from_half, ask=ask, requested=self._requested(name, action, frame),
+            from_partial=self._from_half, ask=ask, requested=requested,
         )  # fmt: skip
         self._asks.sent(ask)
         self._gate.sent(action)

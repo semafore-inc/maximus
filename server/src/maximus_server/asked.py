@@ -18,10 +18,13 @@ BY_KIND = {"key": "a key", "open_app": "an app", "type": "a text", "drag": "a dr
 def was_asked(step: Step, reason: str | None) -> str:
     """The end of a line about this step. It is empty if nobody was asked, or if the device does not tell.
 
-    A serious step never runs without a yes, because the server never says that a message was asked for.
+    A serious step never runs without a yes, but for a message that the server says was asked for. The device does not
+    tell whether it asked about that one.
     """
     if reason == "person_said_no":
         return f", asked: no ({_about(step)})"
+    if step.requested and step.serious:
+        return ", asked: not known (a message they wanted sent)"
     return f", asked: yes ({_about(step)})" if step.serious else ""
 
 

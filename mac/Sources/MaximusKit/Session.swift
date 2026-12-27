@@ -888,6 +888,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
                 forgetHearing()
                 onward = .notSaid
                 endSpeech()
+                // The next session counts its sentences anew.
+                ends.forget()
                 ear?.forget()
                 if early == nil { voice.shut() }
             }

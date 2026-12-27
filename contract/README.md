@@ -41,7 +41,7 @@ once if the server says `ignored` for all the newer words, or sends a step for t
 end the wait, because the server also says that while it thinks. Each new sound starts that time again, but new voices hold
 one step for 4 seconds at most in all, whatever still sounds. Otherwise nothing would run beside a television. That time
 begins when nothing else keeps the step waiting, and it goes on when the step is read again. Only input of the person
-starts it anew. What the app read before the voice began does not count after the wait. Drawings do not wait, and neither
+starts it anew. For a message that would go out without a question, stricter rules hold, see [`requested`](#messages-that-were-asked-for). What the app read before the voice began does not count after the wait. Drawings do not wait, and neither
 does a step that the person was already asked about, because the words may be their yes.
 
 Every `maximus.task` and `maximus.action` repeats the newest `ask` it belongs to, even if the person is still speaking.
@@ -481,7 +481,7 @@ them. Stop settles that `ask`, so they are no part of the next request:
   recogniser is switched off.
 - If an utterance breaks off, the app sends `ended` with `cut` true, and `cut` true in `maximus.words`. The core then asks
   before a message goes out for that request or an earlier one. What the person says or types afterwards is a request of
-  its own and is not held.
+  its own.
 - A plain yes or no that answers a question card gives neither `started` nor `maximus.words`. See "Who can say yes".
 
 Pictures and the microphone use semafore-sdk's own media tracks, named `screen` and `mic`. If the server's runtime
@@ -752,12 +752,17 @@ it, which is Return, the text with a line break at its end, or a click on Send:
   not name the recipient), `unfinished` (the person's last words broke off), `newer_words` (as below), `abilities` (the app did not name all in `tells`) or `again`. It says nothing about the screen, so
   the app may write it to its log. It is not for the person.
 - After words with `cut`, a message asks for as long as a request up to those words is open, also with a newer `ask`, because
-  that may come from a noise. Typed words that name `to` and `text` end this. After `unsure`, the message waits for
+  that may come from a noise. Typed words that name `to` and `text` end this. A `started` without an `ended`
+  before it counts as such an end, too. After `unsure`, the message waits for
   `complete`, up to 1.5 seconds from the end of the speech. Without it, or with `cut` true, it is as after `cut`.
 - Words that the person says or types after the step may be a "no, wait". So while a request with a higher `ask` is open,
   such a step waits: until they have finished, and then up to 1.5 seconds for the server to say what became of it, but no
   longer than 10 seconds after the step came. A higher `rev` takes it back as always. After `ignored` it goes out at once.
-  `working` is no answer, and neither is a step for the newer words. If the time is over, the core asks.
+  `working` is no answer, and neither is a step for the newer words. If the time is over, the core asks. After typed words,
+  that question comes after 5 seconds, as every question does.
+- Words that never got an answer still count when their request is over, because it took too long or the connection was lost.
+  So does speech that goes on after `ignored`. The words that the step belongs to count in the same way if it came before the
+  person had finished them.
 - It covers nothing but messages. Mail, posts, files, payments and calls still ask.
 
 ### Approvals

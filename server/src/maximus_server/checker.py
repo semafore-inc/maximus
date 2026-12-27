@@ -36,6 +36,18 @@ SPARE_S = 0.25
 
 
 @dataclass(frozen=True)
+class Said:
+    """A sentence of the person, and what the computer had asked them right before it."""
+
+    words: str
+    question: str = ""
+
+    def lines(self) -> tuple[str, ...]:
+        asked = (f"question: {quoted(self.question)}",) if self.question else ()
+        return (*asked, f"person: {quoted(self.words)}")
+
+
+@dataclass(frozen=True)
 class Verdict:
     """``yes``, ``no`` or ``unsure``. Anything the checker did not clearly say is ``unsure``."""
 
@@ -138,14 +150,15 @@ class Checker:
         answer = await self._ask(talk, (AGAIN,))
         return answer.found.get(AGAIN, UNSURE).answer == "yes" and AGAIN not in answer.doubted
 
-    async def messages_asked_for(self, words: tuple[str, ...]) -> tuple[Requested, ...]:
+    async def messages_asked_for(self, talk: tuple[Said, ...], *, wishes: str = "") -> tuple[Requested, ...]:
         """The messages that the person tells us to send, going by their words alone.
 
         None if the answer holds anything else, or did not come to its end. Raises :class:`ModelError`.
         """
-        said = "\n".join(("What they said:", *map(quoted, words)))
-        talk = Conversation().add("system", PERMIT_PROMPT).add("user", said)
-        answer, complete = await self._text(self._model.stream(talk, max_tokens=PERMIT_TOKENS))
+        lines = [line for one in talk for line in one.lines()]
+        facts = "\n".join((*_always(wishes), "The talk:", *lines))
+        question = Conversation().add("system", PERMIT_PROMPT).add("user", facts)
+        answer, complete = await self._text(self._model.stream(question, max_tokens=PERMIT_TOKENS))
         return _messages(answer) if complete else ()
 
     async def _answers(

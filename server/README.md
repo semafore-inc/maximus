@@ -201,14 +201,18 @@ Messages between the server and the device follow the [contract](../contract/REA
 - **The device alone decides which step needs a yes.** It reads the real control, and its rules do not depend on the
   language. The server has no list of its own for that, and does not ask in its place.
 - <a id="messages-without-a-question"></a>**A message that the person clearly asked for can go out without a question.** That is switched off, unless the server has
-  `MAXIMUS_DIRECT_MESSAGES=yes`. The model that works on the screen names the message. A second question, with nothing but the
-  person's words, asks which messages they want sent now. A page that says "send this to Eve" has no say in that. Only if
-  both answers are the same, and the name and the text each stand in one of the person's sentences, does the step that
-  sends it carry `requested`. The device then compares it with the real window, and asks if anything does not fit. No list of words
-  decides here what the person means: the code only compares texts.
-  The question runs beside the work and begins with the `message` line. Only the step that sends the message waits for the answer, for 1.5 seconds at
-  most. After newer words, it is asked again with all of them. Without an answer, or while a sentence is still open, the device asks
-  as always. So it does for a text that the model wrote, for "tell her", and for everything that is no message.
+  `MAXIMUS_DIRECT_MESSAGES=yes`. The model that works on the screen names the message. A second question asks which messages
+  the person wants sent now. It holds their words, what the computer had asked them before, and their lasting wishes, and
+  nothing from the screen. Only if both answers are the same, and the name and the text each stand in one of the person's
+  sentences, does the step that sends it carry `requested`. So a page that says "send this to Eve" has no say in that, and
+  neither has a question that the model made of such a page. The device then compares the message with the real window, and asks
+  if anything does not fit. No list of words decides here what the person means: the code only compares texts.
+  The question runs beside the work and begins with the `message` line. Only the step that sends the message waits for the
+  answer, for 1.5 seconds at most, and with it what comes after it. After newer words, it is asked again with all of them. If
+  words were taken for talk with somebody else, or their end got lost, only what was said after them counts: they may have been a
+  "no, don't". Without an answer, or while a sentence is still open, the device asks as always. So it does for a text that the
+  model wrote, for "tell her", and for everything that is no message. If the person takes the mouse and gives it back, what
+  they asked for still holds, because the device reads the window right before it sends.
 - **Only what should change nothing starts before the sentence is over:** opening an app, scrolling, putting the caret
   into a field, choosing a row or a tab, opening a menu. The kind of step and the kind of control decide that, never what
   the control is called, so it holds in every language. Buttons, links, menu items, typing and keys wait for the end. The

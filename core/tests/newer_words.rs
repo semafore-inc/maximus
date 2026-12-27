@@ -271,3 +271,155 @@ fn other_steps_do_not_wait_for_the_news() {
     let mut app = unsure();
     assert!(has(&app.act("a", json!({"label":"Bold"})), "check_target"));
 }
+
+// ---- Words that nobody answered -------------------------------------------------------------------
+
+fn state(app: &mut App, ask: u64, state: &str) -> Vec<Value> {
+    app.send(json!({"event":"task","message":{"v":1,"epoch":1,"task":"t","rev":1,"ask":ask,"state":state}}))
+}
+
+/// The server never said what the newer words were, and their request is over by now.
+fn asks_because_of_newer_words(app: &mut App, effects: &[Value]) {
+    let mut effects = effects.to_vec();
+    if has(&effects, "check_target") {
+        effects.extend(chat(app));
+    }
+    let end = app.now + 6_000;
+    effects.extend(until(app, end));
+    assert!(!has(&effects, "perform"), "it went out although nobody answered the newer words");
+    assert_eq!(find(&effects, "approval_show").unwrap()["not_as_requested"], "newer_words");
+}
+
+#[test]
+fn a_hand_on_the_mouse_does_not_let_unanswered_words_run_out() {
+    for spoken in [false, true] {
+        for listens in [false, true] {
+            let mut app = sending();
+            if spoken {
+                speech(&mut app, "started");
+                speech(&mut app, "ended");
+            } else {
+                app.send(json!({"event":"typed","text":"no, wait"}));
+            }
+            if listens {
+                state(&mut app, 2, "listening");
+            }
+            for _ in 0..22 {
+                let at = app.now + 500;
+                app.at(at, json!({"event":"user_input"}));
+            }
+            asks_because_of_newer_words(&mut app, &[]);
+        }
+    }
+}
+
+#[test]
+fn neither_does_a_step_before_it_that_takes_long() {
+    let mut app = App::new();
+    app.send(json!({"event":"typed","text":"send mom hi"}));
+    app.task(1, 1, "working");
+    app.act("first", json!({"label":"Bold"}));
+    app.seen("first", "Bold", json!({}));
+    press(&mut app);
+    app.send(json!({"event":"typed","text":"no, wait"}));
+    let late = app.now + 11_000;
+    tick(&mut app, late);
+    state(&mut app, 1, "working");
+    let effects = app.send(json!({"event":"performed","id":"first","ok":true}));
+    asks_because_of_newer_words(&mut app, &effects);
+}
+
+#[test]
+fn neither_does_a_message_that_comes_late() {
+    let mut app = App::new();
+    app.send(json!({"event":"typed","text":"send mom hi"}));
+    app.task(1, 1, "working");
+    app.send(json!({"event":"typed","text":"no, wait"}));
+    let late = app.now + 11_000;
+    tick(&mut app, late);
+    let effects = press(&mut app);
+    asks_because_of_newer_words(&mut app, &effects);
+}
+
+#[test]
+fn neither_does_a_short_time_for_every_answer() {
+    let mut app = App::new();
+    app.send(json!({"event":"settings","settings":{"request_wait_ms":1000}}));
+    app.send(json!({"event":"typed","text":"send mom hi"}));
+    app.task(1, 1, "working");
+    press(&mut app);
+    speech(&mut app, "started");
+    chat(&mut app);
+    let effects = speech(&mut app, "ended");
+    asks_because_of_newer_words(&mut app, &effects);
+}
+
+#[test]
+fn a_message_for_a_later_request_does_not_suffer_for_it() {
+    let mut app = App::new();
+    app.send(json!({"event":"typed","text":"open the chat"}));
+    app.task(1, 1, "working");
+    speech(&mut app, "started");
+    speech(&mut app, "ended");
+    let late = app.now + 11_000;
+    tick(&mut app, late);
+    app.send(json!({"event":"typed","text":"send mom hi"}));
+    state(&mut app, 3, "working");
+    press(&mut app);
+    assert!(has(&chat(&mut app), "perform"));
+}
+
+#[test]
+fn what_is_said_after_ignored_in_the_same_breath_is_not_ignored() {
+    let mut app = sending();
+    speech(&mut app, "started");
+    chat(&mut app);
+    state(&mut app, 2, "ignored");
+    let on = app.now + 1_000;
+    tick(&mut app, on);
+    let effects = speech(&mut app, "ended"); // "... no, don't send it"
+    asks_because_of_newer_words(&mut app, &effects);
+}
+
+#[test]
+fn words_in_the_sentence_that_the_message_came_from_count_too() {
+    // The server should have said that it knew only a part of the sentence.
+    for unsure in [false, true] {
+        let mut app = App::new();
+        speech(&mut app, "started");
+        app.task(1, 1, "working");
+        press(&mut app);
+        let mut effects = app.send(json!({"event":"speech","state":"ended","unsure":unsure}));
+        if unsure {
+            effects.extend(complete(&mut app, &json!(false)));
+        }
+        asks_because_of_newer_words(&mut app, &effects);
+    }
+}
+
+#[test]
+fn a_sentence_that_gives_way_to_the_next_has_no_known_end() {
+    let mut app = App::new();
+    speech(&mut app, "started");
+    speech(&mut app, "started");
+    speech(&mut app, "ended");
+    app.task(1, 1, "working");
+    state(&mut app, 2, "ignored");
+    press(&mut app);
+    assert_eq!(find(&chat(&mut app), "approval_show").unwrap()["not_as_requested"], "unfinished");
+}
+
+#[test]
+fn an_app_that_cannot_protect_it_asks_at_once() {
+    let mut app = App { core: maximus_core::Core::new("{}"), ..App::new() };
+    app.send(json!({"event":"typed","text":"send mom hi"}));
+    app.task(1, 1, "working");
+    press(&mut app);
+    speech(&mut app, "started");
+    chat(&mut app);
+    let voice = app.now + 1_600;
+    tick(&mut app, voice);
+    let effects = speech(&mut app, "ended");
+    assert!(has(&effects, "check_target"));
+    assert_eq!(find(&chat(&mut app), "approval_show").unwrap()["not_as_requested"], "abilities");
+}

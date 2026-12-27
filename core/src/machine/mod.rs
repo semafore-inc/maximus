@@ -115,6 +115,9 @@ const LONGEST_NEWER_WORDS_MS: u64 = 10_000;
 #[derive(Clone, Debug)]
 struct Item {
     action: Action,
+    /// The newest request that the person had said to its end when this came, up to its own. What came after that, the server
+    /// may not have known.
+    heard: Option<u64>,
     arrived: u64,
     stage: Stage,
     /// The digest the person said yes to. It is used up by the next check, whatever that finds.

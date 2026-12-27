@@ -54,6 +54,8 @@ pub(super) struct Asks {
     unseen: BTreeSet<u64>,
     /// The server finished that request already. It counts once the person has said it to the end.
     finished: Option<u64>,
+    /// The newest words of which nobody ever said what became of them. They may have been a "no, wait".
+    unanswered: Option<u64>,
 }
 
 impl Asks {
@@ -87,11 +89,21 @@ impl Asks {
         Some((*number, ask.since.saturating_add(VOICE_HOLD_MS)))
     }
 
-    /// When the person had finished the newest words after this step, if the server has not said yet what became of them.
-    /// Nothing inside if they still speak.
-    pub(super) fn open_after(&self, step: Option<u64>) -> Option<Option<u64>> {
+    /// The server has not said what became of words after this step. Their request may be over by now, because it took too
+    /// long.
+    pub(super) fn has_unread_after(&self, step: Option<u64>) -> bool {
+        self.unanswered.max(self.unsettled.keys().next_back().copied()) > step
+    }
+
+    /// When the person had finished the newest words after this step, if the server may still say what became of them.
+    pub(super) fn said_after(&self, step: Option<u64>) -> Option<u64> {
         let (number, ask) = self.unsettled.iter().next_back()?;
-        (Some(*number) > step).then_some(ask.said)
+        ask.said.filter(|_| Some(*number) > step)
+    }
+
+    /// The person is still saying this one.
+    pub(super) fn is_saying(&self, ask: Option<u64>) -> bool {
+        self.is_speaking() && self.speaking == ask
     }
 
     pub(super) fn is_unsettled(&self, ask: Option<u64>) -> bool {
@@ -173,6 +185,10 @@ impl Asks {
     }
 
     pub(super) fn settle(&mut self, ask: u64) {
+        if self.speaking == Some(ask) {
+            // Whoever says so has not heard the rest of it.
+            self.unanswered = self.unanswered.max(Some(ask));
+        }
         self.unsettled.remove(&ask);
     }
 
@@ -210,7 +226,7 @@ impl Asks {
 
     /// Settles what got no answer in time. From a server that went silent, an earlier answer does not count.
     pub(super) fn settle_overdue(&mut self, now: u64, wait: u64, silent: bool) {
-        self.unsettled.retain(|_, ask| ask.due(wait, silent).is_none_or(|due| due > now));
+        self.drop_unanswered(|ask| ask.due(wait, silent).is_some_and(|due| due <= now));
     }
 
     pub(super) fn next_due(&self, wait: u64, silent: bool) -> Option<u64> {
@@ -233,11 +249,17 @@ impl Asks {
 
     /// Words that were under way are lost too, so they no longer count as speech.
     fn lose(&mut self, is_lost: impl Fn(&Ask) -> bool) {
-        self.unsettled.retain(|_, ask| !is_lost(ask));
+        self.drop_unanswered(is_lost);
         if self.is_speaking() && !self.is_unsettled(self.speaking) {
             self.speaking = None;
             self.settle_finished();
         }
+    }
+
+    fn drop_unanswered(&mut self, is_over: impl Fn(&Ask) -> bool) {
+        let newest = self.unsettled.iter().rev().find(|(_, ask)| is_over(ask)).map(|(number, _)| *number);
+        self.unanswered = self.unanswered.max(newest);
+        self.unsettled.retain(|_, ask| !is_over(ask));
     }
 
     pub(super) fn disconnect(&mut self, now: u64) {

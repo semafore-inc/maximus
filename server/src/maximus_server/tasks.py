@@ -81,6 +81,7 @@ class Step:
     missed: bool = False  #: It ran, but needs a text field and there was none.
     astray: bool = False  #: Its text was typed, perhaps into another field than was meant.
     put_off: bool = False  #: It did not run, because somebody has to look first. That is no failed try.
+    requested: bool = False  #: The device was told that the person asked for this message.
     serious: bool | None = None  #: Whether it cannot be taken back. Only the core can tell.
 
     @property

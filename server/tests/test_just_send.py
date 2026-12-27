@@ -4,16 +4,19 @@ Everything here is made up: the people, the texts and the windows.
 """
 
 import asyncio
+from dataclasses import replace
 
 import pytest
 from stage import Stage, play
 
 from maximus_server import messages as m
+from maximus_server.asked import was_asked
 from maximus_server.lines import BadLine, apart, parse_line
 from maximus_server.models import End, ModelError
 from maximus_server.permits import is_in_their_words, same
 from maximus_server.runtime import Options
 from maximus_server.settings import BadSettings, Settings
+from maximus_server.tasks import Step
 
 LATE = "tell Mom I'm late"
 MEANT = 'message "Mom" "I\'m late"'
@@ -346,3 +349,118 @@ def test_it_stands_in_their_words_only_as_a_whole(text, said, are):
 
 def test_it_has_to_stand_in_one_sentence():
     assert not is_in_their_words("I'm late", ("tell Mom I'm", "late"))
+
+
+# ---- words that were left out ----------------------------------------------------------------------
+
+
+NAMED = [f'{MEANT}\nopen "Messages"', f"{TYPED}\nkey enter\ndone"]
+
+
+@pytest.mark.parametrize("final", [False, True])
+@pytest.mark.parametrize(
+    "words", ["hey max, lass das lieber", "make it I'll be there at six", "Hi Anna, don't"]
+)
+def test_words_that_were_taken_for_talk_with_somebody_else_end_the_permission(words, final):
+    """The rules for that know English only, and may be wrong. So the device asks."""
+
+    async def scene(s):
+        await s.say(LATE, gap=0.4)
+        await s.say(words, gap=0, utterance="u2", final=final)
+
+    s = phone(NAMED, scene=scene, first=0.3, then=f"{TYPED}\nkey enter\ndone")
+    assert not any(s.sent)
+
+
+def test_the_first_model_cannot_take_a_no_away_from_the_second():
+    async def scene(s):
+        await s.say(LATE, gap=0.4)
+        await s.say("nein doch nicht", gap=0, utterance="u2")
+
+    s = phone(
+        [NAMED[0], f"ignore\n{TYPED}\nkey enter\ndone"],
+        scene=scene,
+        first=0.3,
+        then=f"{TYPED}\nkey enter\ndone",
+    )
+    assert s.sent
+    assert not any(s.sent)
+
+
+def test_a_message_that_is_named_again_after_that_may_go_out():
+    async def scene(s):
+        await s.say(LATE, gap=0.4)
+        await s.say("nein doch nicht", gap=1.5, utterance="u2")
+        await s.say(f"please {LATE}", gap=0, utterance="u3")
+
+    s = phone([NAMED[0], "ignore\nwait"], scene=scene, first=0.3, then=f"{MEANT}\n{TYPED}\nkey enter\ndone")
+    assert s.sent[-1] == REQUESTED
+    assert "nein" not in s.permit_talks[-1].messages[-1].text
+
+
+# ---- what the second question knows ----------------------------------------------------------------
+
+
+def test_it_knows_what_a_short_answer_belongs_to():
+    async def scene(s):
+        await s.say(LATE, gap=2)
+        await s.say("yes", gap=0, utterance="u2")
+
+    s = phone([f'{MEANT}\nask "Shall I leave it as a draft?"', f"{TYPED}\nkey enter\ndone"], scene=scene)
+    asked = s.permit_talks[-1].messages[-1].text.splitlines()
+    assert asked[-2:] == ['question: "Shall I leave it as a draft?"', 'person: "yes"']
+
+
+def test_it_knows_the_lasting_wishes():
+    async def scene(s):
+        s.session._wishes = "never write to Mom without asking me"
+        await s.say(LATE, gap=0)
+
+    assert "never write to Mom" in phone([WHOLE], scene=scene).permit_talks[0].messages[-1].text
+
+
+# ---- what comes after a message that waits ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("closing", ['say "It is out."', 'ask "Anything else?"', 'fail "That did not work."'])
+def test_what_the_person_is_told_after_it_comes_after_it(closing):
+    s = phone([f'{MEANT}\nopen "Messages"\n{TYPED}\nkey enter\n{closing}'], slow=0.8, then="wait")
+    assert s.sent == [REQUESTED]
+    out = next(t for t, topic, d in s.events if topic == m.ACTION and d["kind"] == "key")
+    told = [t for t, topic, d in s.events if topic == m.SAY]
+    assert told
+    assert min(told) >= out
+
+
+def test_a_text_with_an_empty_line_carries_nothing():
+    s = phone([f'{MEANT}\ntype field "Message to Mom" "I\'m late\\n\\n"\ndone'])
+    assert [a.get("requested") for a in s.actions] == [None]
+
+
+def test_a_fault_after_the_answer_ends_the_request(monkeypatch):
+    async def scene(s):
+        release = s.session._release
+
+        def broken():
+            if s.session._permit is not None and s.session._permit.messages is not None:
+                raise ValueError(LATE)
+            release()
+
+        monkeypatch.setattr(s.session, "_release", broken)
+        await s.say(LATE, gap=0)
+
+    s = phone([WHOLE], scene=scene, slow=0.8)
+    assert s.states[-1][0] == "failed"
+    assert s.session.counters["faults"] == 1
+
+
+def test_the_log_does_not_say_that_the_person_was_asked():
+    action = m.Action(kind="key", keys=("enter",))
+    step = Step("a", "a", "t", 1, action, 1, serious=True)
+    assert was_asked(step, None) == ", asked: yes (a key)"
+    assert "not known" in was_asked(replace(step, requested=True), None)
+
+
+def test_nothing_of_a_permit_can_get_into_a_log():
+    s = phone([WHOLE])
+    assert "Mom" not in repr(s.session._permit)

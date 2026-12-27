@@ -356,8 +356,8 @@ What you say leaves this Mac in one of two ways, and Settings says under Privacy
   If the server did not understand a sentence to its end, the app tells the core. That can be a moment after you stopped, and only
   a message waits for it that would go out without a question: the word that is missing may have been "don't".
 - **Only what you asked for goes out without a question.** If the server says that you asked for a message in so many words, the core compares the
-  recipient and the text with the real window. If anything does not fit, could not be read, or you have said something since, it asks. A server says
-  so only if whoever runs it has switched that on. Mail, posts, files, payments and calls always ask.
+  recipient and the text with the real window. If anything does not fit or could not be read, it asks. It also asks if you have said something since, unless the
+  server has read that and says that it was not for Maximus. A server says so only if whoever runs it has switched that on. Mail, posts, files, payments and calls always ask.
 - **A server cannot keep Stop waiting.** Messages of more than 256 KB end the connection. The rest is read away from the main thread, at most
   200 messages and 1 MB a second. If far more keeps coming, the connection ends. A message with more than 1000 values is left out, and so is a text that no person
   writes and that takes seconds to show, such as a letter with thousands of marks. Only the newest 64 drawings stay, with up to 200 characters each.

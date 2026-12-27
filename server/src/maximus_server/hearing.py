@@ -55,6 +55,7 @@ class Utterance:
     corrected: bool = False
     stopped_at: int | None = None  # this many of its words belong to a request that is over
     grown: int = 0  # rises with every change of any utterance, to tell which words are the newest
+    began: int = 0  # the same when it was first heard
 
 
 _CUES: tuple[tuple[str, ...], ...] = (
@@ -349,6 +350,22 @@ class Transcript:
         known = [self._utterances[name] for name in names if name in self._utterances]
         return [said.id for said in sorted(known, key=lambda said: said.grown)]
 
+    def after_others(self, names: Iterable[str]) -> tuple[Utterance, ...]:
+        """Those of these utterances that began after all words that are not among them, oldest first.
+
+        Words that were left out may have been a correction. What was said since does not need them.
+        """
+        ours = set(names)
+        others = max(
+            (said.grown for said in self._utterances.values() if said.id not in ours and said.text), default=0
+        )
+        known = map(self.get, self.newest_last(ours))
+        return tuple(said for said in known if said is not None and said.began > others)
+
+    def newest(self) -> int:
+        """Rises with every change of the words of anybody."""
+        return self._changes
+
     def mark_aside(self, utterance: str) -> None:
         """Notes that an utterance was not meant for us."""
         if found := self._utterances.get(utterance):
@@ -408,6 +425,7 @@ class Transcript:
                 relation is Relation.CHANGED or (old is not None and old.corrected),
                 old.stopped_at if old is not None else None,
                 old.grown if old is not None and old.tokens == tokens else self._changes,
+                old.began if old is not None else self._changes,
             ),
         }
         quiet = relation in (Relation.HOLD, Relation.ASIDE, Relation.ABANDONED)

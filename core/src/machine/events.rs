@@ -309,6 +309,10 @@ impl Core {
             "started" => {
                 self.before_asking(false);
                 self.has_unheard = true;
+                if self.asks.is_speaking() {
+                    // Nobody said how the words before ended.
+                    self.ends.ended(self.asks.newest(), End::Cut, self.now);
+                }
                 self.asks.start_speaking(self.now, self.online, !self.unreachable);
                 self.send_asked(self.asks.newest(), Source::Speech);
                 self.take_back_a_yes();
@@ -650,7 +654,9 @@ impl Core {
             self.release_held();
         }
         let insists = self.turned_back.take().filter(|before| before.is_near(action.spot()));
+        let is_midway = self.asks.is_saying(action.ask);
         self.queue.push_back(Item {
+            heard: action.ask.map(|ask| ask.saturating_sub(u64::from(is_midway))),
             action,
             insists,
             arrived: self.now,

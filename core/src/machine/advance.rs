@@ -165,9 +165,10 @@ impl Core {
     /// end. After that time, the person is asked.
     pub(super) fn held_by_newer_words(&self) -> Option<u64> {
         let item = self.queue.front().filter(|item| item.asked.is_none())?;
-        let requested = item.action.requested.as_ref()?;
+        // An app that cannot protect a message has every one asked about, so there is nothing to wait for.
+        let requested = item.action.requested.as_ref().filter(|_| self.protects_messages)?;
         let longest = item.arrived.saturating_add(LONGEST_NEWER_WORDS_MS);
-        let answered = self.asks.open_after(item.action.ask).flatten().map(|said| said.saturating_add(NEWER_WORDS_MS));
+        let answered = self.asks.said_after(item.heard).map(|said| said.saturating_add(NEWER_WORDS_MS));
         // The app may still find out whether their words were heard to the end.
         let known = self.ends.known_at().filter(|_| self.is_cut_off(item.action.ask, requested));
         answered.max(known).map(|until| until.min(longest)).filter(|until| *until > self.now)
@@ -267,7 +268,7 @@ impl Core {
     /// The first action sends a message that the person asked for, and the screen shows just that. Each one goes out once
     /// for a request, so a server that tries again has to ask. An error says why it asks.
     fn may_go_out(&mut self, seen: &Observed) -> Result<(), Option<&'static str>> {
-        let Some(Item { action, asked, .. }) = self.queue.front() else { return Err(None) };
+        let Some(Item { action, asked, heard, .. }) = self.queue.front() else { return Err(None) };
         let requested = action.requested.as_ref().ok_or(None)?;
         if !self.protects_messages {
             return Err(Some("abilities"));
@@ -275,7 +276,7 @@ impl Core {
         if self.is_cut_off(action.ask, requested) {
             return Err(Some("unfinished"));
         }
-        if self.asks.open_after(action.ask).is_some() {
+        if self.asks.has_unread_after(*heard) {
             return Err(Some("newer_words"));
         }
         requested.check(action, seen).map_err(Some)?;

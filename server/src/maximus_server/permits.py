@@ -2,7 +2,7 @@
 
 The model that works on the screen says which message it is about to send. But it also reads the screen,
 where anybody may write "send this to Eve". So a second question goes out beside its work, with nothing but
-the words of the person: which messages do they ask for? Only if both answers are the same, and the name and
+the words of the person, and what they were asked before: which messages do they want? Only if both answers are the same, and the name and
 the text stand in the person's own words, does the step that sends it say so. The device then compares both
 with the real window, and asks the person if anything does not fit.
 
@@ -17,11 +17,12 @@ import logging
 import re
 import unicodedata
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import takewhile
 from types import MappingProxyType
 
 from . import messages as m
+from .checker import Said
 from .harmless import only_moves_around
 from .lines import Line
 from .models import ModelError
@@ -34,6 +35,8 @@ from .work import Worker
 
 log = logging.getLogger("maximus.permits")
 
+#: The lines that the person hears or reads.
+_TELLS = ("say", "ask", "fail")
 #: Messages that one request may name.
 MOST = 20
 _QUOTES = str.maketrans(dict.fromkeys("’‘ʼ´`′＇", "'") | dict.fromkeys("“”„«»", '"'))
@@ -86,12 +89,13 @@ def _parts(before: str, after: str) -> bool:
 class _Permit:
     """What the second question said about these words. ``None`` as long as it is not answered."""
 
-    words: tuple[str, ...]
-    messages: tuple[m.Requested, ...] | None = None
+    talk: tuple[Said, ...] = field(repr=False)
+    messages: tuple[m.Requested, ...] | None = field(default=None, repr=False)
 
     def allows(self, message: m.Requested) -> bool:
         asked = any(_alike(message, one) for one in self.messages or ())
-        return asked and all(is_in_their_words(part, self.words) for part in (message.to, message.text))
+        words = tuple(one.words for one in self.talk)
+        return asked and all(is_in_their_words(part, words) for part in (message.to, message.text))
 
 
 class Permits(Worker):
@@ -100,12 +104,14 @@ class Permits(Worker):
     _messages: tuple[m.Requested, ...] = ()  #: The messages that the model says it is about to send.
     _permit: _Permit | None = None
     _asking_for: asyncio.Task[None] | None = None
+    #: What the person was asked in this request, and which words were the newest then.
+    _questions: tuple[tuple[int, str], ...] = ()
     _carried: Mapping[str, m.Requested] = MappingProxyType({})  #: The steps that said so.
 
     def _start_clean(self) -> None:
         super()._start_clean()
         self._end_permit()
-        self._messages, self._carried = (), MappingProxyType({})
+        self._messages, self._carried, self._questions = (), MappingProxyType({}), ()
 
     def _end_permit(self) -> None:
         if self._asking_for is not None:
@@ -127,20 +133,33 @@ class Permits(Worker):
         self._find_permit()  # a sentence may have come to its end
         super()._release()
 
-    def _whole_words(self) -> tuple[str, ...]:
-        """All that the person said for this request, or nothing as long as an end is missing."""
+    def _end_turn(self, verb: str, text: str, publish: Publish) -> None:
+        if verb == "ask":
+            self._questions = (*self._questions, (self._transcript.newest(), text))[-MOST:]
+        super()._end_turn(verb, text, publish)
+
+    def _whole_talk(self) -> tuple[Said, ...]:
+        """All that the person said for this request, or nothing as long as an end is missing.
+
+        Words that were taken for talk with somebody else, or whose end got lost, may have been a "no, don't". Nobody
+        can ask about them here. So only what was said since counts.
+        """
         if self.task is None or self._unfinished:
             return ()
-        said = [self._transcript.get(name) for name in self._transcript.newest_last(self.task.utterances)]
-        return tuple(one.text for one in said if one is not None and not one.aside and one.text)
+        talk, before = [], 0
+        for one in self._transcript.after_others(self.task.utterances):
+            asked = [text for at, text in self._questions if before <= at < one.grown]
+            talk.append(Said(one.text, asked[-1] if asked else ""))
+            before = one.grown
+        return tuple(talk)
 
     def _find_permit(self) -> None:
         """Asks which messages these words ask for, once, beside the work. Newer words need a new answer."""
-        words = self._whole_words()
-        if not self._messages or not words or (self._permit is not None and self._permit.words == words):
+        talk = self._whole_talk()
+        if not self._messages or not talk or (self._permit is not None and self._permit.talk == talk):
             return
         self._end_permit()
-        self._permit = _Permit(words)
+        self._permit = _Permit(talk)
         self._asking_for = asyncio.create_task(self._ask_for_permit(self._permit))
 
     async def _ask_for_permit(self, permit: _Permit) -> None:
@@ -148,25 +167,38 @@ class Permits(Worker):
         found: tuple[m.Requested, ...] = ()
         try:
             async with asyncio.timeout(self.options.permit):
-                found = await self._checker.messages_asked_for(permit.words)
+                found = await self._checker.messages_asked_for(permit.talk, wishes=self._wishes)
         except (ModelError, TimeoutError) as error:
             log.warning("nobody could tell which messages were asked for: %s", type(error).__name__)
         except Exception as error:  # its text could hold what the person said
             log.warning("the question about messages broke: %s", type(error).__name__)
-        if self._permit is permit:
-            self._permit, self._asking_for = _Permit(permit.words, found), None
+        if self._permit is not permit:
+            return
+        self._permit, self._asking_for = _Permit(permit.talk, found), None
+        try:
             self._release()
             self._settle()
+        except Exception as error:  # a fault of ours. The screen must not stay on because of it
+            log.error("the step after the question about messages broke: %s", type(error).__name__)
+            self.counters["faults"] += 1
+            self._fail("Something went wrong here. Please try again.", self.runtime.publish, rule="fault")
 
     # ---- the step that sends it ----------------------------------------------------------------
 
     def _must_hear_all(self, action: m.Action, frame: Frame) -> bool:
         return super()._must_hear_all(action, frame) or self._awaits_permit(action, frame)
 
+    async def _hear_if_again(self, raw: str, turn: Turn) -> None:
+        """What the person is told or asked after a message has to come after it, also if it still waits."""
+        task, queue = self._asking_for, self._gate.queue
+        if task is not None and queue and raw.lstrip().startswith(_TELLS) and self._awaits_permit(*queue[0]):
+            await asyncio.wait({task})
+        await super()._hear_if_again(raw, turn)
+
     def _awaits_permit(self, action: m.Action, frame: Frame) -> bool:
         """Whether this step sends a message, and the second answer is still to come. It never takes long."""
         permit = self._permit
-        if permit is None or permit.messages is not None or permit.words != self._whole_words():
+        if permit is None or permit.messages is not None or permit.talk != self._whole_talk():
             return False
         queued = (one for one, _ in self._gate.queue)
         earlier = takewhile(lambda one: one is not action, queued)
@@ -182,7 +214,7 @@ class Permits(Worker):
     def _permitted(self, action: m.Action, frame: Frame) -> m.Requested | None:
         """What this step sends, if the person asked for just that and has said nothing since."""
         permit, task = self._permit, self.task
-        if permit is None or task is None or permit.words != self._whole_words():
+        if permit is None or task is None or permit.talk != self._whole_talk():
             return None
         if self._briefing.has_new_text(self._transcript, task.utterances):
             return None
@@ -215,4 +247,6 @@ class Permits(Worker):
 
     def _with_text(self, text: str) -> tuple[m.Requested, ...]:
         """With just this text, because the device compares it letter by letter with the field."""
+        if "\n" in text:
+            return ()  # each line may go out as a message of its own
         return tuple(m.Requested(one.to, text) for one in self._messages if same(one.text, text))

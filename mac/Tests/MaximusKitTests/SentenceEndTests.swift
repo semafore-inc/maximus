@@ -44,7 +44,7 @@ import Testing
         #expect(told == [["event": "speech", "state": "ended", "cut": true], ["event": "speech", "state": "ended"]])
     }
 
-    /// Such as a server without a recogniser. Nothing would ever follow, so nothing may wait for it.
+    /// Such as a cough, or a server without a recogniser. Nothing would ever follow, so nothing may wait for it.
     @Test func withoutWordsTheAppPromisesNothing() {
         say(nil)
         end()
@@ -79,6 +79,15 @@ import Testing
         say("one")
         end()
         rig.session.stop()
+        over(isCut: false)
+        #expect(told == [unsure])
+    }
+
+    @Test func aSentenceOfTheNextConnectionSaysNothingAboutOneFromBefore() {
+        say("do not")
+        end()
+        rig.server.onEvent?(.connection(up: false))
+        rig.server.onEvent?(.connection(up: true))
         over(isCut: false)
         #expect(told == [unsure])
     }
