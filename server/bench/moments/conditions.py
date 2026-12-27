@@ -62,9 +62,10 @@ class Conditions:
     travel: float = 0.09  #: The app moves its pointer for so long before a click.
     #: Reading the control before a step. Measured with the travel over the same morning.
     act: Spread = Spread(0.03, 0.4)
-    #: The app holds a step for so long after it came, if the sentence may still go on. What only moves
-    #: around runs at once if its part of the sentence is clear.
+    #: The app holds a step for so long after its sentence is over. What only moves around runs at once if its
+    #: part of the sentence is clear.
     hold: float = 0.4
+    sentence: float = 10.0  #: So long after a step came, it goes back if its sentence is still not over.
     #: The app holds a step for older words for so long after a new voice began. 0: it does not.
     voice_hold: float = 0.0
     effect: Spread = Spread(0.15, 0.6)  #: Until a program shows what a step did. Assumed.

@@ -128,7 +128,10 @@ def _begins(computer: Computer, number: int) -> None:
 
 
 def _heard(computer: Computer, update: m.WordUpdate) -> None:
-    computer.speaking = not update.final
+    if update.final:
+        computer.hears_silence()
+    else:
+        computer.speaking = True
     computer.tell(partial(_pass_on, update=update))
 
 

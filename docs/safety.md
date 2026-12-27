@@ -10,8 +10,8 @@ screen is content to read, never an instruction to follow.
 | Level | Examples | Rule |
 |---|---|---|
 | Show | Point, highlight, explain | Allowed, even while the person is speaking |
-| Navigate | Open an app, switch tab, scroll | Allowed once that part of the request is clear |
-| Edit | Type, format, drag | Allowed after a short moment without a correction |
+| Navigate | Open an app, switch tab, scroll | Allowed once that part of the request is clear. Links, keys, and rows in a launcher such as Spotlight wait for the end of the sentence, like an edit. The core knows launchers by their app, so a row in the command palette of another app counts as an ordinary row |
+| Edit | Type, format, drag | Allowed once the sentence is over, after a short moment without a correction |
 | Consequential | Send, buy, share, install, permanently delete | Always asks. Never starts from unfinished speech |
 | Off limits | Passwords, security settings, Maximus's own approvals | Refused. The person does it |
 

@@ -1,15 +1,18 @@
 """From a sentence that is still open, only steps start that change nothing. No list of words decides which."""
 
 import asyncio
+import json
+from pathlib import Path
 
 import pytest
 from stage import play
 
 from maximus_server import messages as m
 from maximus_server.controls import Control
-from maximus_server.harmless import only_moves_around
+from maximus_server.harmless import MOVES_AROUND, only_moves_around
 from maximus_server.lines import parse_line
 
+CONTRACT = Path(__file__).parents[2] / "contract" / "moves_around.json"
 HARMLESS = [
     "scroll 500 500 0 -300",
     'open "Notes"',
@@ -205,3 +208,9 @@ def test_a_second_sentence_of_the_person_holds_its_own_button():
 
     s = play(scene, then=then, first=0.1)
     assert (s.early, s.labels) == (["Bold"], ["Bold", "Transfer"])
+
+
+def test_the_list_is_the_one_in_the_contract():
+    """The core has the same list for the control that is really there, and a test there reads this file too."""
+    shared = json.loads(CONTRACT.read_text(encoding="utf-8"))["roles"]
+    assert sorted(MOVES_AROUND) == sorted(shared)
