@@ -102,6 +102,8 @@ struct Surroundings: Sendable {
     let putPointerBack: @Sendable (CGPoint) -> Void
     let findApp: @Sendable (String?, ControlReading?) -> URL?
     let openApp: @Sendable (URL, @escaping @Sendable ((any Error)?) -> Void) -> Void
+    /// Asks the app of the control at this point to press it, if it is the one that was checked. See `QuietPress`.
+    var press: @Sendable (CGPoint, ControlReading) -> QuietEnd = { _, _ in .notPossible }
 
     static func real(permit: RealInputPermit, reader: AccessibilityReader, hidden: HiddenApps, keyboard: OwnKeyboard) -> Surroundings {
         Surroundings(
@@ -117,7 +119,8 @@ struct Surroundings: Sendable {
                 NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { @Sendable _, error in
                     done(error)
                 }
-            })
+            },
+            press: { QuietPress.press(Element.at($0), expecting: $1) })
     }
 
     /// The last look before the first step.
@@ -216,6 +219,38 @@ struct Surroundings: Sendable {
         }
         let start = action.point.map { DisplaySpace.point($0, on: display) }
         let end = action.kind == .drag ? action.end.map { DisplaySpace.point($0, on: display) } : nil
+        let asBefore: @MainActor () -> Void = { [self] in send(steps, expecting, start: start, end: end, on: display, types: types, reply: reply) }
+        if action.kind == .click, let start, around.keyboard.keepsFocus {
+            pressQuietly(at: start, expecting, reply: reply, orElse: asBefore)
+        } else {
+            asBefore()
+        }
+    }
+
+    /// Where the control's own app can do the click, no event is sent. Otherwise it goes as it always did.
+    private func pressQuietly(at start: CGPoint, _ expecting: ControlReading, reply: StepReply, orElse send: @escaping @MainActor () -> Void) {
+        let (started, end) = (round, QuietEndBox())
+        runner.run(
+            [], if: { [around] in around.isRight(expecting, start, nil, types: false) },
+            // Like a step, it never happens once everything was let go.
+            last: { [around] in end.set(around.press(start, expecting)) },
+            done: { [weak self] result, at in
+                let pressed = end.value
+                Task { @MainActor in
+                    if result == .changed { return reply(.failed("the control changed"), at: at) }
+                    switch pressed {
+                    case .done: reply(.done, at: at)
+                    case .unsure: reply(.cut(partial: true), at: at)
+                    // Nothing was pressed: it was let go first, or the control does not allow it.
+                    case .notPossible, nil: if pressed != nil, self?.round == started { send() } else { reply(.cut(partial: false), at: at) }
+                    }
+                }
+            })
+    }
+
+    private func send(
+        _ steps: [InputStep], _ expecting: ControlReading, start: CGPoint?, end: CGPoint?, on display: CGRect, types: Bool, reply: StepReply
+    ) {
         let pointer = types ? nil : around.pointer()
         runner.run(
             steps,
@@ -252,6 +287,15 @@ struct Surroundings: Sendable {
             Task { @MainActor in reply(self?.round == started ? outcome : .cut(partial: true)) }
         }
     }
+}
+
+/// Carries how a quiet press went from the input queue to the main thread.
+private final class QuietEndBox: @unchecked Sendable {
+    private let lock = NSLock()
+    private var end: QuietEnd?
+    /// Nothing if it was never asked for.
+    var value: QuietEnd? { lock.withLock { end } }
+    func set(_ end: QuietEnd) { lock.withLock { self.end = end } }
 }
 
 extension ControlReading {

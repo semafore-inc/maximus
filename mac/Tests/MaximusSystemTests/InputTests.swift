@@ -91,13 +91,13 @@ struct InputTests {
         let own = try #require(OwnEvents.make(.keyDown(1, []), source: nil).first)
         #expect(PersonWatcher.classify(own, last: nil) == .nothing)
         let key = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 1, keyDown: true))
-        #expect(PersonWatcher.classify(key, last: nil) == .used(.key))
+        #expect(PersonWatcher.classify(key, last: nil) == .used(.typing))
         let escape = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true))
         #expect(PersonWatcher.classify(escape, last: nil) == .escape)
         let move = try #require(
             CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: 10, y: 0), mouseButton: .left))
         #expect(PersonWatcher.classify(move, last: CGPoint(x: 9, y: 0)) == .nothing)
-        #expect(PersonWatcher.classify(move, last: .zero) == .used(.mouse))
+        #expect(PersonWatcher.classify(move, last: .zero) == .used(.pointer))
     }
 
     @Test func nothingIsSentOnceCutReturns() async {

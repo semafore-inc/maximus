@@ -31,8 +31,12 @@ import Testing
             model.bar(isShown: true)
         }
 
-        func ask(_ digest: String, step: String = "s1", _ sentence: String = "Send “Hi” to Mom?", _ lines: [[String: String]] = [], about: String? = "same") {
-            core.next = [["effect": "check_target", "id": step, "check": 1, "display": 1]]
+        /// - Parameter isClick: the step is a click. One that needs the keyboard waits while the person writes in the bar.
+        func ask(
+            _ digest: String, step: String = "s1", _ sentence: String = "Send “Hi” to Mom?", _ lines: [[String: String]] = [], about: String? = "same",
+            isClick: Bool = false
+        ) {
+            core.next = [["effect": "check_target", "id": step, "check": 1, "display": 1].merging(isClick ? ["x": 500, "y": 500] : [:]) { $1 }]
             core.question = [
                 ["effect": "bar", "state": "review", "text": ""],
                 [
@@ -41,7 +45,7 @@ import Testing
                 ],
             ]
             link.onEvent?(.say([:]))
-            clock.advance(by: 10)
+            clock.advance(by: isClick ? 10 + ActionSpeed.deliberate.travelMs : 10)
         }
         func settle() { clock.advance(by: 700) }
     }
@@ -195,7 +199,7 @@ import Testing
         let desk = Desk()
         let bar = Bar(desk.model)
         try bar.type("not")
-        desk.ask("d1")
+        desk.ask("d1", isClick: true)
         for _ in 0..<5 {
             desk.clock.advance(by: 150)
             try bar.type("x")
@@ -208,6 +212,21 @@ import Testing
         desk.settle()
         bar.pressReturn()
         #expect(desk.core.answers == [true])
+    }
+
+    /// A step that needs the keyboard would take it from the field, or type into the person's words. It waits, and so does its question.
+    @Test func aKeyStepWaitsWhileTheFieldHoldsWords() throws {
+        let desk = Desk()
+        let bar = Bar(desk.model)
+        try bar.type("not")
+        desk.ask("d1")
+        desk.settle()
+        #expect(desk.model.session.approval == nil && desk.model.fieldText == "not")
+        #expect(desk.core.events.contains { $0.contains("user_input") }, "the core hears that the person is busy")
+        try bar.empty()
+        desk.clock.advance(by: PauseTimes.afterDraftMs)
+        desk.ask("d1")
+        #expect(desk.model.session.approval != nil, "nothing is being written any more")
     }
 
     /// The Mac was busy, and the key was pressed before the question could be read.

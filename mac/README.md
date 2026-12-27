@@ -565,7 +565,13 @@ without a mouse.
   then takes the server for silent, although it got no picture that it could confirm.
 - An older server does not know the live view. Maximus says so, and sends the screen for requests only.
 - Without a server, asking for something in the real mode gets one fixed answer.
-- Model speed and keep focus are saved but do nothing yet. The server does not take them.
+- There is no setting for the model's speed: the contract has no field for it, and the server nothing that would take it.
+- While the bar's field holds words, key and text steps for other apps wait, and the bar says that you took over. Clicks go
+  on. Sending or clearing the words lets the steps go, and Resume does so at once. The core needs no rule for this: it is
+  told of the person's input for as long as the wait lasts. All these times are in `PauseTimes`.
+- "Keep focus on your app" only covers a plain click on a button, checkbox, radio button, disclosure triangle or link, which
+  the control's own app is asked to press. Everything else goes with the mouse as before. Keys and text always go to the app
+  in front, so they bring nothing forward. None of this was tried on a real Mac with real apps.
 - An older server ignores the custom instructions, and the app cannot tell.
 - After a lost connection in the middle of a task, a server with the live view cannot see whether the last step worked. It says so and ends the task. It does not
   repeat the step. A server with the live view deletes its pictures when a connection ends, so it has none from before the step to compare with.
