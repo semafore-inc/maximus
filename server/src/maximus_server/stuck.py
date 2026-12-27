@@ -14,6 +14,7 @@ from types import MappingProxyType
 
 from . import messages as m
 from .answers import Told
+from .asked import was_asked
 from .changes import has_changed
 from .runtime import Publish
 from .state import Turn
@@ -352,12 +353,9 @@ class Stuck(Told):
         took = (step.ended - step.sent) * 1000
         since = (step.sent - self._last_words) * 1000
         log.info(
-            "step %s: %s, %.0f ms, sent %.0f ms after the last word",
-            step.short,
-            self._how(step),
-            took,
-            since,
-        )
+            "step %s: %s, %.0f ms, sent %.0f ms after the last word%s",
+            step.short, self._how(step), took, since, was_asked(step, reason),
+        )  # fmt: skip
 
     def _log_check(self, step: Step, answer: str) -> None:
         log.info(
