@@ -60,40 +60,48 @@ enum CoreNotice {
     static func isOne(_ text: String) -> Bool { all.contains(text) }
 }
 
-/// What the bar says in each state. Every state has an icon and words, never colour alone.
+/// What the bar says in each state: one message, and an icon with a word for the state, never colour alone.
 public struct BarWords: Sendable, Equatable {
     public let icon: String
     public let state: String
+    /// The one thing that the bar says now.
     public let headline: String
+    /// The headline only asks the person to say or write something.
+    public let isInvitation: Bool
     public let buttons: [BarButton]
-    /// More than one line can show, in Unicode scalars. A long answer takes long to lay out, and has a row of its own.
+    /// More than this is never laid out, in Unicode scalars. A long text takes long.
     static let longestHeadline = 300
+    /// What the bar's two lines can show of an answer, in Unicode scalars. A longer one has a row of its own below.
+    static let longestAnswer = 64
+    static let invitation = "Ask Maximus…"
 
-    /// - Parameter isUnheard: the microphone is wanted, but nobody would hear it. It can still be turned off.
+    /// Whether the bar itself can show this answer whole.
+    public static func fits(_ answer: String) -> Bool {
+        answer.unicodeScalars.count <= longestAnswer && !answer.contains(where: \.isNewline)
+    }
+
+    /// - Parameters:
+    ///   - isUnheard: the microphone is wanted, but nobody would hear it. It can still be turned off.
+    ///   - reply: what the server said about the last request, until the next one begins.
     public init(
         state: BarState, text: String, transcript: String, microphone: MicrophoneState, isUnheard: Bool = false, approval: Approval?,
-        atPassword: Bool = false, link: LinkState = .none, hasAsked: Bool = false, isUnfinished: Bool = false
+        atPassword: Bool = false, link: LinkState = .none, hasAsked: Bool = false, isUnfinished: Bool = false, reply: String = ""
     ) {
         // For the person this is no different from a connection where nothing is running.
         let state = state == .offline && (link == .resting || link == .moving) ? .idle : state
         let text = link == .resting || link == .moving ? "" : String(String.UnicodeScalarView(text.unicodeScalars.prefix(Self.longestHeadline)))
         let hears = microphone == .on, voice: BarButton = hears || isUnheard ? .mute : .talk
+        var invites = false
         switch state {
-        case .idle where hears, .listening:
-            icon = "waveform"
-            self.state = "Listening"
-            headline = !transcript.isEmpty ? transcript : text.isEmpty ? "Go ahead, I'm listening" : text
+        case .idle, .listening:
+            // What the core says about itself is newer than any answer.
+            let isStuck = isUnfinished && text.isEmpty
+            let said = isStuck ? NotFinished(asked: "", reply: reply, canSend: false).message : reply
+            let result = Self.fits(said) ? said : isStuck ? "Not finished. What happened is below" : "The answer is below"
+            (icon, self.state) = hears || state == .listening ? ("waveform", "Listening") : isStuck ? ("exclamationmark.bubble", "Not finished") : ("circle", "Ready")
+            invites = transcript.isEmpty && text.isEmpty && said.isEmpty
+            headline = !transcript.isEmpty ? transcript : !text.isEmpty ? text : said.isEmpty ? Self.invitation : result
             buttons = [voice] + (state == .idle ? [.settings] : [.stop])
-        case .idle where isUnfinished && text.isEmpty:
-            icon = "exclamationmark.bubble"
-            self.state = "Not finished"
-            headline = "Check your screen, then ask again"
-            buttons = [voice, .settings]
-        case .idle:
-            icon = "circle"
-            self.state = "Ready"
-            headline = text.isEmpty ? "Ask or show me..." : text
-            buttons = [voice, .settings]
         case .working:
             icon = "arrow.triangle.2.circlepath"
             self.state = "Working"
@@ -107,7 +115,8 @@ public struct BarWords: Sendable, Equatable {
         case .paused:
             icon = "pause.circle"
             self.state = "Paused"
-            headline = atPassword ? "Password field. This part is yours" : text.isEmpty ? "You took over" : text
+            // The core only says that the person took over.
+            headline = atPassword ? "Password field. This part is yours" : "You're in control"
             buttons = [.resume, .stop]
         case .offline:
             let lost = text.isEmpty ? "Connection lost. Nothing is running" : text
@@ -117,7 +126,8 @@ public struct BarWords: Sendable, Equatable {
             case .connecting:
                 (icon, self.state, headline, buttons) = ("wifi", "Connecting", hears ? "One moment. Speak when it says Listening" : "Connecting to your server", hasAsked ? [.stop, .settings] : [.settings])
             case .tryingAgain:
-                (icon, self.state, headline, buttons) = ("arrow.clockwise", "Trying again", "No connection to your server", [.retry, .settings])
+                // What happened, and that Maximus is putting it right.
+                (icon, self.state, headline, buttons) = ("arrow.clockwise", "Trying again", link.words, [.retry, .settings])
             case .waiting(let wait):
                 (icon, self.state, headline, buttons) = ("hourglass", wait.state, wait.words, [wait.isForAll ? .stop : voice, .settings])
             case .refused(let why):
@@ -129,6 +139,7 @@ public struct BarWords: Sendable, Equatable {
             headline = text.isEmpty ? "Maximus must be restarted" : text
             buttons = [.restart]
         }
+        isInvitation = invites
     }
 }
 

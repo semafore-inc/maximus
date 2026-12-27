@@ -47,3 +47,14 @@ def test_a_clock_that_moves_brings_no_step_too_many(task: Task, areas: bool) -> 
     """Something else changes while the model writes. That is no effect of a step, and it hides none."""
     how = run_virtual(play(task, clock=True, areas=areas))
     assert how.finished, how
+
+
+@pytest.mark.parametrize("areas", [True, False])
+@pytest.mark.parametrize("task", TASKS, ids=lambda task: task.kind)
+def test_a_slow_program_under_a_clock_gets_no_step_too_many(task: Task, areas: bool) -> None:
+    """Both at once: the effect of a step comes late, and a picture without it is always newer than the last.
+
+    A step that the model writes again from a picture of before that effect is one too many.
+    """
+    how = run_virtual(play(replace(task, slow=task.slow + 1.5), clock=True, areas=areas))
+    assert how.finished, how

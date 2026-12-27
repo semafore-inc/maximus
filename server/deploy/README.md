@@ -60,7 +60,8 @@ first deployment, `release.py` says how to add it. Leave out `--service` to go b
   in between would lose that task and make the next session wait.
 - **Read [what goes to the service](PRIVACY.md#with-a-hosted-model).**
 - **The log cannot be read there.** While a copy holds a secret, Semafore keeps back all of its output. To see speeds and
-  costs, run the server somewhere else.
+  costs, run the server somewhere else. Which semafore a copy runs, and how many pictures a second it lets through, it
+  tells each app in `maximus.ready`: see [which semafore runs](../README.md#which-semafore-runs).
 
 The image holds no key and no weights, so it can be public. The workflow
 [`server-image`](../../.github/workflows/server-image.yml) puts it on GitHub's registry, as `ghcr.io/OWNER/REPOSITORY-server` with

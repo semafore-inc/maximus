@@ -691,7 +691,7 @@ private let extremes: [Double] = [
 
     @Test func anUnreachableServerIsSaidOnTheBar() {
         let rig = Rig()
-        #expect(rig.session.words.headline == "Ask or show me...")
+        #expect(rig.session.words.headline == "Ask Maximus…")
         rig.server.task()
         rig.clock.advance(by: 80_000)
         #expect(rig.session.words.headline.hasPrefix("Maximus cannot reach its server"))
@@ -714,17 +714,18 @@ private let extremes: [Double] = [
         #expect(rig.session.words.headline == "That did not get through. Please ask again" && rig.session.reply.isEmpty)
     }
 
+    /// The bar says a short answer itself, until the person puts it away or asks for something else.
     @Test func anOldAnswerIsNotTheBarsHeadline() {
         let rig = Rig()
         rig.server.task()
         rig.server.onEvent?(.say(["v": 1, "epoch": 1, "task": "t", "text": "Bookings rose"]))
         rig.server.task(state: "done")
-        #expect(rig.session.reply == "Bookings rose" && rig.session.words.headline == "Ask or show me...")
+        #expect(rig.session.reply == "Bookings rose" && rig.session.words.headline == "Bookings rose")
         rig.session.clearReply()
-        #expect(rig.session.words.headline == "Ask or show me...")
+        #expect(rig.session.words.headline == "Ask Maximus…")
         rig.session.setMicrophone(on: true)
         rig.server.onEvent?(.speech(.started, text: ""))
-        #expect(rig.session.words.headline == "Go ahead, I'm listening")
+        #expect(rig.session.words.headline == "Ask Maximus…" && rig.session.words.state == "Listening")
     }
 
     @Test func aFailedCoreIsNotConnected() {

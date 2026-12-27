@@ -208,7 +208,7 @@ class Connections:
         connection.token = secrets.token_urlsafe(24)
         ready = m.ready_message(
             connection.live.epoch, connection.token, earlier is not None,
-            voice=self._voice(), rate=newer.RATE, hosted=self._hosted,
+            voice=self._voice(), rate=newer.RATE, hosted=self._hosted, runtime=newer.runtime().told(),
         )  # fmt: skip
         connection.live.runtime.publish(m.READY, ready)
         connection.voice = ready["voice"]
@@ -256,6 +256,7 @@ class Connections:
         connection.assembler.close()
         connection.live.disconnected()
         log.info("session ended: %s. %s", connection.live.speeds(), dict(connection.live.counters))
+        log.info("session waited: %s", connection.live.waits())
         if connection.token is None:
             return
         while len(self._lost) >= KEEP_SESSIONS:
@@ -320,6 +321,7 @@ def build_agent(
 ) -> MaximusAgent:
     """The agent that ``semafore`` serves. ``hosted`` names the service that gets the pictures, if any."""
     guests = Guests()
+    newer.runtime().tell()
     checker = Checker(check_model) if check_model is not None else None
     if speech is not None and not speech.live:
         # Without words while the person speaks, a long sentence must not be taken for a noise.

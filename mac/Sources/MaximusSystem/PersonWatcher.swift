@@ -6,7 +6,7 @@ import MaximusKit
 /// except Escape.
 @MainActor public final class PersonWatcher {
     public enum Notice: Equatable {
-        case used(InputSource)
+        case used(PersonAct)
         case escape
         case nothing
     }
@@ -81,11 +81,13 @@ import MaximusKit
         guard !OwnEvents.isOwn(event) else { return .nothing }
         switch event.type {
         case .keyDown:
-            return event.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_Escape) ? .escape : .used(.key)
+            return event.getIntegerValueField(.keyboardEventKeycode) == Int64(kVK_Escape) ? .escape : .used(.typing)
         case .mouseMoved:
             guard let last else { return .nothing }
-            return hypot(event.location.x - last.x, event.location.y - last.y) > 3 ? .used(.mouse) : .nothing
-        default: return .used(.mouse)
+            return hypot(event.location.x - last.x, event.location.y - last.y) > 3 ? .used(.pointer) : .nothing
+        // Someone who scrolls is reading. A press or a drag is the middle of something.
+        case .scrollWheel: return .used(.pointer)
+        default: return .used(.click)
         }
     }
 }

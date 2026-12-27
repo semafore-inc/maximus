@@ -41,7 +41,7 @@ INPUT_KINDS = frozenset({"click", "double_click", "right_click", "drag", "scroll
 STATUSES = frozenset({"done", "denied", "refused", "stale", "cancelled", "failed", "unknown"})
 #: How the device finds out that another control is there. Any other word is left out, for the log.
 CHECKS = frozenset({"kind", "name", "beside", "no_text", "question"})
-CONTROLS = frozenset({"stop", "takeover", "resume", "clear_memory", "asked"})
+CONTROLS = frozenset({"stop", "takeover", "resume", "clear_memory", "asked", "local"})
 
 #: What the device sends pictures for.
 LIVE, REQUEST, OFF = "live", "request", "off"
@@ -51,6 +51,8 @@ MAX_TYPED_CHARS = 8000
 MAX_INSTRUCTIONS_CHARS = 2000
 MAX_WORDS = 2000  #: How many times of words one utterance may bring.
 MAX_ID_CHARS = 128
+MAX_KEYS, MAX_KEY_CHARS = 6, 20  #: A key combination that a device pressed by itself.
+MAX_SCROLL = 1000  #: Thousandths of the display.
 MAX_REAL_NAME = 200  #: The contract says 80 characters. A longer one is left out.
 MAX_NAMED, MAX_LABEL_CHARS, MAX_NAMES_BYTES = 200, 80, 15_000
 _ROLE = re.compile(r"(?=.{1,40}\Z)[a-z]+(?: [a-z]+)*")
@@ -137,16 +139,34 @@ class Result:
 
 
 @dataclass(frozen=True)
+class Local:
+    """A simple request that the device carried out by itself, without asking the server.
+
+    ``text`` is what the person said or typed. ``kind`` is ``scroll`` with ``dx`` and ``dy``, or ``key`` with
+    ``keys``. ``ran`` is false if nobody knows whether the step ran. Its words then follow as a request.
+    """
+
+    text: str
+    kind: str
+    ran: bool
+    dx: float = 0.0
+    dy: float = 0.0
+    keys: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class Control:
     """Stop, takeover, resume, clear_memory, or asked: a request was opened and has the number ``ask``.
 
-    ``source`` says by what: ``speech`` or ``resume``. An older device does not tell.
+    ``source`` says by what: ``speech`` or ``resume``. An older device does not tell. ``local`` comes with the
+    event of that name.
     """
 
     epoch: int
     event: str
     ask: int | None = None
     source: str | None = None
+    local: Local | None = None
 
 
 @dataclass(frozen=True)
@@ -304,18 +324,28 @@ def say_message(epoch: int, task: str, reply: Reply) -> dict[str, Any]:
 
 
 def ready_message(
-    epoch: int, resume: str, resumed: bool, *, voice: bool, rate: int, hosted: str | None = None
+    epoch: int,
+    resume: str,
+    resumed: bool,
+    *,
+    voice: bool,
+    rate: int,
+    hosted: str | None = None,
+    runtime: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """``maximus.ready``. ``voice`` says whether the server turns the microphone into words.
 
     ``live`` promises the rules of the live view, and ``rate`` is the most pictures a second to send there.
     ``names`` asks for the names of the controls in a picture. ``words`` says that the device may turn speech
     into words itself, and that ``cut`` is known. ``field_unknown`` says that the server knows it in a result:
-    the core sends it to no other. ``hosted`` names the service that gets the pictures.
+    the core sends it to no other. ``local`` says that the server knows the control of that name, so the
+    device may carry out a simple request by itself. ``hosted`` names the service that gets the pictures.
+    ``runtime`` says which semafore runs and what it lets through, for whoever looks into a slow session.
     """
     known = {"v": VERSION, "epoch": epoch, "resume": resume, "resumed": resumed, "voice": voice}
-    knows = {"words": True, "field_unknown": True}
+    knows = {"words": True, "field_unknown": True, "local": True}
     ready = {**known, "live": True, "rate": rate, "names": True, **knows}
+    ready = ready if runtime is None else {**ready, "runtime": runtime}
     return ready if hosted is None else {**ready, "hosted": hosted}
 
 
@@ -421,10 +451,51 @@ def parse_control(value: Any) -> Control:
     """``maximus.control``."""
     body, epoch = _envelope(value)
     event = _one_of(body, "event", CONTROLS)
+    if event == "local":
+        return Control(epoch, event, local=_local(body))
     if event != "asked":
         return Control(epoch, event)
     source = body.get("from")
     return Control(epoch, event, _whole(body, "ask"), source if source in ("speech", "resume") else None)
+
+
+def _local(body: Mapping[str, Any]) -> Local:
+    """Only a scroll or a key, which is all that a device does by itself."""
+    text, action = _text(body), body.get("action")
+    if not text or not isinstance(action, Mapping):
+        raise BadMessage("text or action is missing")
+    ran = _one_of(body, "status", frozenset({"done", "unknown"})) == "done"
+    if _one_of(action, "kind", frozenset({"scroll", "key"})) == "scroll":
+        dx, dy = (_distance(action, name) for name in ("dx", "dy"))
+        return Local(text, "scroll", ran, dx, dy)
+    keys = _list(action, "keys", MAX_KEYS)
+    if not keys or not all(isinstance(key, str) and 0 < len(key) <= MAX_KEY_CHARS for key in keys):
+        raise BadMessage("keys is not a list of key names")
+    return Local(text, "key", ran, keys=tuple(keys))
+
+
+def _distance(action: Mapping[str, Any], name: str) -> float:
+    found = action.get(name, 0)
+    if isinstance(found, bool) or not isinstance(found, int | float) or not abs(found) <= MAX_SCROLL:
+        raise BadMessage(f"{name} is not a distance")
+    return float(found)
+
+
+def what_was_done(local: Local) -> str:
+    """One line for the model. The person's words are quoted, so that they cannot look like another line."""
+    if local.kind == "key":
+        did = f"pressed {'+'.join(local.keys)}"
+    else:
+        sideways = abs(local.dx) > abs(local.dy)
+        way = ("right" if local.dx > 0 else "left") if sideways else ("down" if local.dy > 0 else "up")
+        did = f"scrolled {way}"
+    asked = f"The person asked {json.dumps(local.text, ensure_ascii=False)}"
+    if local.ran:
+        return f"{asked} and the computer {did} by itself, without you. Nothing more is needed for that."
+    return (
+        f"{asked}. The computer tried it by itself and may already have {did}. "
+        "Look at the screen before you do it again."
+    )
 
 
 def parse_typed(value: Any) -> Typed:

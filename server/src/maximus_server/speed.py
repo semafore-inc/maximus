@@ -32,6 +32,9 @@ class _Request:
     token: float | None = None  #: When it first wrote something.
     step: float | None = None  #: When the first step was sent.
     since_words: float | None = None  #: From the last word before that step.
+    picture_age: float | None = (
+        None  #: Of the newest picture at a question. The oldest, if there were several.
+    )
 
     @property
     def to_token(self) -> float | None:
@@ -58,7 +61,8 @@ class Timed(Overtaken):
         if timed is not None and timed.task != name:
             self._tell_times("broken off")
             timed = None
-        self._timed = replace(timed, questions=timed.questions + 1) if timed else _Request(name, self._now())
+        timed = replace(timed, questions=timed.questions + 1) if timed else _Request(name, self._now())
+        self._timed = replace(timed, picture_age=_oldest(timed.picture_age, self.frames.age(self._now())))
         async with aclosing(super()._pieces()) as pieces:
             async for piece in pieces:
                 if self._timed is not None and self._timed.token is None and not isinstance(piece, End):
@@ -87,15 +91,22 @@ class Timed(Overtaken):
             return
         self._times = (*self._times, timed)[-KEEP:]
         log.info(
-            "a request (%s): first token %s, first step %s, %s after the last word, %d questions",
+            "a request (%s): first token %s, first step %s, %s after the last word, %d questions, "
+            "picture age %s",
             how, _ms(timed.to_token), _ms(timed.to_step), _ms(timed.since_words), timed.questions,
+            _ms(timed.picture_age),
         )  # fmt: skip
 
     def speeds(self) -> str:
         """The middle and the slowest of this session, with a request that is still open."""
         self._tell_times("left open")
         token, step = _both(t.to_token for t in self._times), _both(t.to_step for t in self._times)
-        return f"{len(self._times)} requests, first token {token}, first step {step}"
+        age = _both(t.picture_age for t in self._times)
+        return f"{len(self._times)} requests, first token {token}, first step {step}, picture age {age}"
+
+
+def _oldest(before: float | None, now: float | None) -> float | None:
+    return max((age for age in (before, now) if age is not None), default=None)
 
 
 def _ms(seconds: float | None) -> str:

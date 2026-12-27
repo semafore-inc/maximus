@@ -17,7 +17,7 @@ from bench.moments.conditions import CONDITIONS, Conditions, Draws, Spread
 from bench.moments.knows import Knows
 from bench.moments.play import Try, play
 from bench.moments.requests import REQUESTS, STOPPED, Request
-from bench.moments.results import Moment, compared, moment, moments, sooner, table
+from bench.moments.results import Moment, compared, moment, moments, sooner, table, waited
 from bench.moments.speech import hear, sounds
 from maximus_server import messages as m
 from maximus_server.conversation import Conversation
@@ -109,23 +109,24 @@ def test_every_request_is_carried_out(request_: Request, name: str) -> None:
     assert (replace(how, late=0) if request_.name == "taken back later" else how).finished, how
 
 
-def test_a_step_that_ran_though_it_was_taken_back_is_not_finished_as_asked() -> None:
-    """The words arrive after the voice, so only a device that waits at the voice can stop this one.
+@pytest.mark.parametrize("hold", [0.0, 1.0])
+def test_no_step_for_older_words_runs_once_the_person_speaks_again(hold: float) -> None:
+    """The words arrive after the voice. The server sends nothing for older words until it has them.
 
-    It needs an answer at just the wrong moment, and when that is depends on the server.
+    It took an answer at just the wrong moment, and a device that did not wait at the voice, to run the step
+    that was taken back. Now the device need not wait.
     """
     request, times = _one("taken back later"), [0.5 + n / 20 for n in range(30)]
     tries = [
-        [
-            run_virtual(play(request, replace(_exact(CALM), answer=Spread(t, t), voice_hold=hold), seed=0))
-            for t in times
-        ]
-        for hold in (0.0, 1.0)
+        run_virtual(play(request, replace(_exact(CALM), answer=Spread(t, t), voice_hold=hold), seed=0))
+        for t in times
     ]
-    late = [how for how in tries[0] if how.late]
-    assert late
-    assert not any(how.finished for how in late)
-    assert all(how.finished and not how.late for how in tries[1])
+    assert not [how for how in tries if how.late or not how.finished]
+
+
+def test_a_step_that_ran_though_it_was_taken_back_is_not_finished_as_asked() -> None:
+    assert _try().finished
+    assert not _try(late=1).finished
 
 
 def test_a_time_starts_at_the_word_that_was_needed_and_not_at_the_end() -> None:
@@ -167,6 +168,51 @@ def test_a_model_that_was_told_to_stop_writes_no_further_step() -> None:
     """It may read "stop" before the sentence is over. What runs after that would be its fault, not the server's."""
     fast = replace(CONDITIONS["fast model"], voice_hold=1.5)
     assert [run_virtual(play(STOPPED, fast, seed=n)).after_stop for n in range(20)] == [0] * 20
+
+
+#: With these, the text of "stop" came late or not at once, and one more step ran after the word.
+LATE_STOPS = (27, 29, 76, 82)
+
+
+@pytest.mark.parametrize("seed", LATE_STOPS)
+def test_nothing_runs_after_a_stop_that_is_heard_late(seed: int) -> None:
+    """The device holds a step for 1.5 s after a voice began. In noise the word can take longer."""
+    noisy = replace(CONDITIONS["noisy speech"], voice_hold=1.5)
+    how = run_virtual(play(STOPPED, noisy, seed))
+    assert how.after_stop == 0, how
+    assert how.finished, how
+
+
+@pytest.mark.parametrize("name", ["usual", "noisy speech"])
+def test_no_step_runs_after_a_stop_in_any_of_the_tries(name: str) -> None:
+    held = replace(CONDITIONS[name], voice_hold=1.5)
+    late = {
+        seed: how.after_stop
+        for seed in range(30 * STOPS)
+        if (how := run_virtual(play(STOPPED, held, seed))).after_stop
+    }
+    assert not late
+
+
+def test_a_step_after_the_stop_is_not_finished_as_asked() -> None:
+    stopped = _try(request="stopped", said_stop=True, stop_ms=600.0, needed=5, ended="failed")
+    assert stopped.finished
+    assert not replace(stopped, after_stop=1).finished
+
+
+def test_a_request_that_only_ended_early_was_not_stopped() -> None:
+    """The server may call it done, or ask, before the word. That is no answer to "stop"."""
+    stopped = _try(request="stopped", said_stop=True, stop_ms=600.0, needed=5, ended="failed")
+    assert not replace(stopped, ended="done").finished
+    assert not replace(stopped, ended="asking").finished
+    assert not replace(stopped, ended="").finished
+
+
+def test_the_command_fails_if_a_step_ran_after_a_stop(monkeypatch: pytest.MonkeyPatch) -> None:
+    late = _try(request="stopped", said_stop=True, stop_ms=600.0, needed=5, ended="failed", after_stop=1)
+    monkeypatch.setattr("bench.moments.__main__.run", lambda *_: {"usual": [late]})
+    with pytest.raises(SystemExit, match="1 step"):
+        main(["--only", "usual"])
 
 
 def test_the_same_seed_gives_the_same_try() -> None:
@@ -415,13 +461,41 @@ def test_a_step_does_not_wait_for_the_reading_of_one_that_was_dropped() -> None:
     assert run_virtual(scene()) == [1.55]
 
 
+def test_a_try_keeps_what_the_server_itself_measured() -> None:
+    """The same numbers as a real session logs, so that both can be read side by side."""
+    how = run_virtual(play(_one("two steps"), _exact(CONDITIONS["usual"]), seed=0))
+    [request] = how.waited
+    assert (request["ended"], request["steps"]) == ("done", 2)
+    sent, done = request["first_sent"][0], request["first_done"][0]
+    assert 0 < sent < done
+    [[later, causes]] = request["later"]
+    assert sum(causes.values()) == pytest.approx(later, abs=0.5)
+    # The model of the usual conditions takes 0.93 s. A question that was under way before counts as well.
+    assert causes["model"] >= 930
+    # The simulated computer stops its clock only when the step is done there, which is later still.
+    assert later < how.react_ms[0]
+
+
+def test_the_waits_are_printed_with_what_they_went_into() -> None:
+    tries = [run_virtual(play(_one("two steps"), CONDITIONS["usual"], seed)) for seed in range(3)]
+    text = waited({"usual": [*tries, _try(request="stopped", waited=({"steps": 9},))]})
+    head, _, row = text.splitlines()[:3]
+    assert _cells(head, row)["Picture to next step sent"].count("/") == 1
+    assert "| usual, picture to next step sent | 3 |" in text
+    assert "model" in text.split("Where the time went")[1].splitlines()[0]
+    assert waited({"usual": [_try()]}).count("–") >= 4  # tries from an older file have no such numbers
+
+
 def test_one_command_prints_and_keeps_the_results(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     out = tmp_path / "before.json"
     main(["--only", "usual", "--tries", "2", "--out", str(out)])
     first = capsys.readouterr().out
     assert "usual" in first
     assert "p95" in first
+    assert "Where the time went" in first
     kept = json.loads(out.read_text())
     assert len(kept["tries"]) == 2 * (len(REQUESTS) + STOPS)
     main(["--only", "usual", "--tries", "2", "--against", str(out)])
-    assert "before" in capsys.readouterr().out
+    again = capsys.readouterr().out
+    assert "before" in again
+    assert first in again  # what was kept in the file is all of the first run

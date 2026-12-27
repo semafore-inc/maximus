@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from functools import partial
+from typing import Any
 
 from maximus_server import messages as m
 from maximus_server.checker import Checker
@@ -23,6 +24,7 @@ from .speech import BETWEEN_S, Sound, hear, sounds
 START_S = 1.0  #: The first word.
 LIMIT_S = 90.0
 QUIET_S = 3.0  #: So long after the end, a step too many would still show.
+STOPPED_AS = "failed"  #: How the server ends a request that the person gave up. It shows nothing with it.
 
 
 @dataclass(frozen=True)
@@ -49,12 +51,20 @@ class Try:
     checks: int
     dropped: int  #: Questions that were taken back before they were answered.
     empty: int  #: Answers that led to nothing.
+    #: What the server itself measured for each request of the try, as a real session logs it: the numbers
+    #: of :class:`~maximus_server.waits.Waited`. Its clock starts when a word has arrived there.
+    waited: tuple[Mapping[str, Any], ...] = ()
 
     @property
     def finished(self) -> bool:
-        """Whether all of it was done, nothing else, and the server said so. Or, if stopped, not all of it."""
+        """Whether all of it was done, nothing else, and the server said so.
+
+        If stopped: the server gave the request up, the device dropped the rest, and nothing ran after the
+        word. A request that only ended early, as done or with a question, was not stopped.
+        """
         if self.said_stop:
-            return self.stop_ms is not None and not self.unwanted and self.right < self.needed
+            gave_up = self.ended == STOPPED_AS and self.stop_ms is not None
+            return gave_up and not (self.unwanted or self.after_stop) and self.right < self.needed
         return self.right == self.needed and not (self.unwanted or self.late) and self.ended == "done"
 
 
@@ -95,7 +105,9 @@ async def play(request: Request, conditions: Conditions, seed: int, name: str = 
     await asyncio.sleep(0)
     if runtime.failures:
         raise runtime.failures[0]
-    return _judge(name, seed, computer, model, spoken, ended, said_stop)
+    session.waits()  # closes a request that is still open
+    how = _judge(name, seed, computer, model, spoken, ended, said_stop)
+    return replace(how, waited=tuple(one.numbers() for one in session.waited))
 
 
 async def _until(computer: Computer, fits: Callable[[], bool]) -> None:

@@ -87,8 +87,32 @@ import Testing
         #expect(session.unfinished == nil)
         fail()
         #expect(session.unfinished == "Open the garden page" && session.reply == "It did not work. Please have a look.")
-        #expect(session.words.state == "Not finished" && session.words.headline == "Check your screen, then ask again")
+        #expect(session.words.state == "Not finished" && session.words.headline == "It did not work. Please have a look.")
         #expect(session.words.buttons == [.talk, .settings])
+    }
+
+    @Test func aRequestGivenUpWithoutAWordStillSaysSomething() {
+        let session = session()
+        ready()
+        session.submit("Open the garden page")
+        server.task()
+        server.task(state: "failed")
+        #expect(session.unfinished == "Open the garden page" && session.reply.isEmpty)
+        #expect(session.words.state == "Not finished" && session.words.headline == NotFinished.noWord)
+    }
+
+    /// The icon in the bar has no room for a sentence, and still has to say where the pictures end up.
+    @Test func thePlaceNextToTheEyeNamesWhereverPicturesGo() {
+        let session = session(at: "maximus.example.com")
+        ready()
+        #expect(session.screenPlace == "maximus.example.com")
+        ready(["hosted": "models.example.com"])
+        #expect(session.screenPlace == "maximus.example.com + 1 more", "two long names would both be cut")
+        #expect(session.looking.words.hasSuffix("From there, pictures go to models.example.com"), "the whole sentence is one press away")
+        ready(["hosted": "ai.test"])
+        #expect(session.screenPlace == "maximus.example.com → ai.test")
+        ready(["hosted": false])
+        #expect(session.screenPlace == "maximus.example.com")
     }
 
     @Test func itGoesAwayWithTheNextRequestAStopOrThePerson() {

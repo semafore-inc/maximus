@@ -1,8 +1,9 @@
 import MaximusKit
 import SwiftUI
 
-/// The bar: one field for typing and voice, the buttons for the state it is in, and a line that always says whether
-/// the microphone is on and where the screen goes.
+/// The bar: one field for typing and voice that says one thing at a time, the buttons for the state it is in, and a line
+/// whose icons always show whether the microphone is on and where the screen goes. It is as high in every state. Whole
+/// sentences about the connection, the screen and the microphone open below it.
 public struct BarView: View {
     @Bindable var model: AppModel
     @FocusState private var isTyping: Bool
@@ -22,7 +23,10 @@ public struct BarView: View {
                 mainRow
                 Divider()
                 statusRow
-                if session.looking.isSentence { SendingRow(model: model).padding(.horizontal, 9).padding(.bottom, 5) }
+                if model.showsDetails {
+                    Divider()
+                    DetailsRows(model: model)
+                }
                 if let approval = session.approval {
                     let words = "\(approval.summary)\n\(approval.lines)"
                     Divider()
@@ -45,11 +49,14 @@ public struct BarView: View {
                     help: missing.button.map { ($0, model.fixMissing) }, remove: model.clearMissing)
             }
             if let notice = model.notice { NoteRow(text: notice, icon: "key", hasKeys: false) { model.ownApp?.clearNotice() } }
-            if let words = session.unfinished {
-                NoteRow(
-                    text: session.reply.isEmpty ? "It did not work. Please have a look." : session.reply, icon: "exclamationmark.bubble",
-                    hasKeys: model.fieldText.isEmpty, unfinished: words, askAgain: model.askAgain, remove: session.clearUnfinished)
-            } else if !session.reply.isEmpty, session.approval == nil { NoteRow(text: session.reply, icon: nil, hasKeys: model.fieldText.isEmpty, remove: session.clearReply) }
+            if let unfinished = model.notFinished {
+                UnfinishedRow(
+                    unfinished: unfinished, showsMessage: words.headline != unfinished.message, hasKeys: model.fieldText.isEmpty,
+                    take: model.take, remove: session.clearUnfinished)
+            } else if !session.reply.isEmpty, session.approval == nil, words.headline != session.reply {
+                // The bar itself says a short answer.
+                NoteRow(text: session.reply, icon: nil, hasKeys: model.fieldText.isEmpty, remove: session.clearReply)
+            }
             if !session.drawings.isEmpty { drawingsRow }
         }
         .frame(width: 400 * scale)
@@ -96,12 +103,8 @@ public struct BarView: View {
         .padding(.horizontal, 7).padding(.vertical, 5)
     }
 
-    /// The field often has the keyboard while Maximus works. What is happening still has to show.
-    /// The words only invite the person to write here.
-    private var isInvitation: Bool { (session.bar == .idle || session.linkState == .resting) && session.notice.isEmpty && session.unfinished == nil }
-    /// The end of these says what to do.
-    private var isWaiting: Bool { if case .waiting = session.linkState, session.bar == .offline { true } else { false } }
-    private var showsHeadline: Bool { !isTyping || words.state != "Ready" }
+    /// The field often has the keyboard while Maximus works, and after it. What is happening, and what came of it, still has to show.
+    private var showsHeadline: Bool { !isTyping || !words.isInvitation }
 
     private var field: some View {
         ZStack(alignment: .leading) {
@@ -113,16 +116,17 @@ public struct BarView: View {
                 .accessibilityHint(words.headline)
             if showsHeadline, model.fieldText.isEmpty {
                 // The end of a long sentence matters most, so the start is what gets cut.
-                Text(words.headline).lineLimit(isWaiting ? 2 : 1).truncationMode(session.transcript.isEmpty ? .tail : .head)
-                    .fontWeight(isInvitation ? .regular : .semibold)
-                    .foregroundStyle(isInvitation ? Look.quiet : .primary)
+                Text(words.headline).lineLimit(2).truncationMode(session.transcript.isEmpty ? .tail : .head)
+                    .fontWeight(words.isInvitation ? .regular : .semibold)
+                    .foregroundStyle(words.isInvitation ? Look.quiet : .primary)
                     .minimumScaleFactor(0.8)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
         }
         .sized(13)
-        .frame(maxWidth: .infinity, minHeight: 26 * scale)
+        // Room for two lines in every state, so the bar never changes its height with its words.
+        .frame(maxWidth: .infinity).frame(height: 34 * scale)
     }
 
     @ViewBuilder private func barButton(_ button: BarButton) -> some View {
@@ -168,33 +172,51 @@ public struct BarView: View {
             if model.stopHint {
                 Label("Press Escape again to stop", systemImage: "escape").fontWeight(.semibold)
             } else {
-                Label(words.state, systemImage: words.icon).fontWeight(.semibold)
+                Label(words.state, systemImage: words.icon).fontWeight(.semibold).fixedSize()
                     .symbolEffect(.pulse, isActive: session.bar == .working && !calm)
             }
-            if let badge = session.linkState.badge(bar: session.bar) {
-                Label(badge.words, systemImage: badge.icon).foregroundStyle(Look.quiet).fixedSize()
-                    .help(session.linkState.words)
-            }
             Spacer(minLength: 0)
-            // While the microphone waits for a connection, its words say enough and need the room.
-            if !session.looking.isSentence, session.shownMicrophone != .waiting || session.looking.isOn {
-                Label(session.looking.words, systemImage: session.looking.icon)
-                    .foregroundStyle(session.looking.isOn ? Look.hotText : Look.quiet).truncationMode(.middle)
+            if let badge = session.linkState.badge(bar: session.bar) {
+                Image(systemName: badge.icon).foregroundStyle(Look.quiet).fixedSize()
+                    .help(badge.words).accessibilityLabel(badge.words)
             }
-            // In every state, also the ones whose buttons leave no room for a mute button above.
+            // Always there, in every state: whether the screen is sent and where to, and whether the microphone is on.
+            Button { model.showsDetails.toggle() } label: {
+                Group {
+                    // The icon stands alone when there is nothing short to say next to it.
+                    if screenPlace.isEmpty { Image(systemName: session.looking.icon) } else { Label(screenPlace, systemImage: session.looking.icon) }
+                }
+                .foregroundStyle(session.looking.isOn ? Look.hotText : Look.quiet).truncationMode(.middle)
+                .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help(session.looking.words)
+            .accessibilityLabel(session.looking.words)
+            .accessibilityHint("Shows where your screen goes, and how to pause it")
             Button { model.toggleMicrophone() } label: {
-                Label(session.voiceWords, systemImage: session.shownMicrophone.icon)
+                Image(systemName: session.shownMicrophone.icon)
                     .foregroundStyle(session.microphone == .on ? Look.hotText : Look.quiet).fixedSize()
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            .help(session.isVoiceOn ? help(.mute) : help(.talk))
+            .help("\(session.voiceWords). \(session.isVoiceOn ? help(.mute) : help(.talk))")
+            .accessibilityLabel(session.voiceWords)
             .accessibilityHint(session.isVoiceOn ? help(.mute) : help(.talk))
+            Button { model.showsDetails.toggle() } label: {
+                Image(systemName: model.showsDetails ? "chevron.up" : "chevron.down").foregroundStyle(Look.quiet).fixedSize().contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .help("The connection, the screen and the microphone in full")
+            .accessibilityLabel("Connection, screen and microphone in full")
+            .accessibilityValue(model.showsDetails ? "Open" : "Closed")
         }
         .sized(11).lineLimit(1).labelStyle(TightLabel())
         .padding(.horizontal, 9).padding(.vertical, 4)
         .accessibilityElement(children: .contain)
     }
+
+    /// Next to the eye: where the screen goes while it is sent, and that the person paused it.
+    private var screenPlace: String { session.looking.isOn ? session.screenPlace : session.isPaused ? "Paused" : "" }
 
     /// The way to remove drawings without a mouse.
     private var drawingsRow: some View {
@@ -211,7 +233,33 @@ public struct BarView: View {
     }
 }
 
-/// Says all the time that the screen is sent, where to and for how long, or why not. The way to end it is right next to it.
+/// What the icons of the bar stand for, in whole sentences: the connection, the screen and the microphone.
+struct DetailsRows: View {
+    let model: AppModel
+
+    @Environment(\.textScale) private var scale
+    private var session: Session { model.session }
+    private var connection: String {
+        guard session.linkState != .none, let name = model.serverName else { return session.linkState.words }
+        return "\(name): \(session.linkState.words)"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Label(connection, systemImage: session.linkState.badge(bar: session.bar)?.icon ?? "wifi.slash").fixedSize(horizontal: false, vertical: true)
+            SendingRow(model: model)
+            Label(session.voiceWords, systemImage: session.shownMicrophone.icon)
+                .foregroundStyle(session.microphone == .on ? Look.hotText : Look.quiet)
+        }
+        .sized(11).labelStyle(TightLabel(iconWidth: 18 * scale)).foregroundStyle(Look.quiet)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 9).padding(.vertical, 6)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Connection, screen and microphone")
+    }
+}
+
+/// Says that the screen is sent, where to and for how long, or why not. The way to end it is right next to it.
 struct SendingRow: View {
     let model: AppModel
 
@@ -219,7 +267,7 @@ struct SendingRow: View {
 
     var body: some View {
         HStack(spacing: 8) {
-            Label(looking.words, systemImage: looking.icon).labelStyle(TightLabel())
+            Label(looking.words, systemImage: looking.icon)
                 .foregroundStyle(looking.isOn ? Look.hotText : Look.quiet).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
             if model.session.isPaused {
@@ -246,7 +294,7 @@ struct SendingStrip: View {
             Button { model.isMinimised = false } label: { Logo(size: 16 * scale) }
                 .buttonStyle(.plain).help("Show the bar").accessibilityLabel("Show Maximus")
             if model.session.looking.isSentence {
-                SendingRow(model: model)
+                SendingRow(model: model).labelStyle(TightLabel())
             } else {
                 Label(model.session.looking.words, systemImage: model.session.looking.icon).labelStyle(TightLabel()).sized(11)
                 Spacer(minLength: 0)
@@ -273,9 +321,6 @@ private struct NoteRow: View {
     let text: String
     let icon: String?
     let hasKeys: Bool
-    /// What the person had asked for, if this says that it was not finished.
-    var unfinished: String?
-    var askAgain: () -> Void = {}
     /// Leads to what puts it right.
     var help: (words: String, open: () -> Void)?
     let remove: () -> Void
@@ -286,18 +331,10 @@ private struct NoteRow: View {
         HStack(alignment: .top, spacing: 8) {
             if let icon { Image(systemName: icon).sized(12).foregroundStyle(.white).accessibilityLabel(icon == "key" ? "Reminder" : "Problem") }
             VStack(alignment: .leading, spacing: 4) {
-                if let unfinished {
-                    Text("Not finished: “\(unfinished)”").sized(13, .semibold).lineLimit(2).fixedSize(horizontal: false, vertical: true).help(unfinished)
-                }
                 PartsView(count: parts.count, height: 330 * scale, name: "the message", hasKeys: hasKeys) { part in
                     Text(parts[part]).sized(13).foregroundStyle(.white).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
                 }
                 if let help { Button(help.words, action: help.open).buttonStyle(PillButton(kind: .hot)).padding(.top, 2) }
-                if unfinished != nil {
-                    Button("Ask again", action: askAgain).buttonStyle(PillButton()).padding(.top, 2)
-                        .disabled(!hasKeys)
-                        .help("Puts your words back into the field. Nothing is sent before you press Return")
-                }
             }
             .foregroundStyle(.white)
             Button { remove() } label: { Image(systemName: "xmark").sized(9, .bold).foregroundStyle(.white) }
@@ -315,15 +352,17 @@ private struct NoteRow: View {
 }
 
 struct TightLabel: LabelStyle {
+    /// For lines below each other, whose words should begin at the same place.
+    var iconWidth: CGFloat?
     func makeBody(configuration: Configuration) -> some View {
         HStack(spacing: 4) {
-            configuration.icon
+            configuration.icon.frame(width: iconWidth)
             configuration.title
         }
     }
 }
 
-/// What will happen, in one sentence, and two ordinary buttons. There is no countdown. Maximus cannot press either one: the
+/// The question in one sentence, then what will happen, a line for each thing, then two ordinary buttons. There is no countdown. Maximus cannot press either one: the
 /// core refuses its own windows, the input layer checks again, and the window drops events with Maximus's mark.
 public struct ApprovalCard: View {
     let approval: Approval
@@ -410,8 +449,14 @@ public struct ApprovalCard: View {
     private var lines: some View {
         VStack(alignment: .leading, spacing: 3) {
             // In full. A total or a command must not end up behind something long.
-            ForEach(Array(approval.lines.enumerated()), id: \.offset) { _, line in
-                Text("\(Text(line.name).foregroundStyle(Look.quiet))  \(line.value)").fixedSize(horizontal: false, vertical: true)
+            ForEach(Array(approval.cardLines.enumerated()), id: \.offset) { _, line in
+                HStack(alignment: .firstTextBaseline, spacing: 5) {
+                    // A warning has a sign and a name in bold, never colour alone.
+                    if line.isCareful { Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(Look.hotText).accessibilityHidden(true) }
+                    Text("\(Text(line.name).fontWeight(line.isCareful ? .semibold : .regular).foregroundStyle(line.isCareful ? Color.primary : Look.quiet))  \(line.value)")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
             }
         }
         .sized(12)

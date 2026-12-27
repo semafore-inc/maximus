@@ -187,8 +187,8 @@ an effect that shows only after more than 3 seconds counts as none.
 .venv/bin/python -m bench.moments
 ```
 
-It plays nine made-up requests through the real session, with short and long speech, corrections, one step or many and a
-television that talks after one of them, and stops a tenth one. Speech, programs, the connection and the model take times
+It plays ten made-up requests through the real session, with short and long speech, corrections, one step or many and a
+television that talks after one of them, and stops an eleventh one. Speech, programs, the connection and the model take times
 from a spread, not always the same one. The model is always right about the words and the picture it was given, so every
 detour is the server's. The clock jumps ahead: all of it takes about ten seconds, costs nothing, and gives the same numbers
 every time. It measures:
@@ -213,7 +213,60 @@ The last two happen because a word reaches the server only some time after it wa
 the first sound of a new voice: `--voice-hold 1` does that for a second. A correction inside one sentence has no new voice, so
 this does not help there.
 
-The last table says how sure each time is. The slow end (p95) cannot be bounded at all with fewer than 72 times, and 200 bound it only
+#### What the server measured itself
+
+Two more tables follow, on the server's own clock. They come from [`waits.py`](../src/maximus_server/waits.py) and
+[`waiting.py`](../src/maximus_server/waiting.py), the same code that writes one line for each request and one for each session
+to the log `maximus.waits` of a real server. So a number from this benchmark and one from a real session mean the same thing.
+They are numbers only: no word and no picture is in them.
+
+| Name | From | To |
+|---|---|---|
+| Last word to first step sent | the server got the last word that changed the text, before that step | it sent the first input step |
+| Last word to first step done | the same | the device said that this step was done |
+| Picture to next step sent | the first picture that shows the step before arrived, or a later word | it sent the next step. Only steps written with such a picture count |
+| Step done to next step sent | the device said that the step before was done, or a later word | the same |
+| Last word to finished | the server got the last word of all | the request ended as done |
+
+The server's clock starts later than the person's and stops sooner: the recogniser needs time for a word before the server has it,
+and the device holds and carries out a step after the server has sent it. So these are shorter than the times above. What they
+add is the second table, which says where each wait went:
+
+| Cause | The request waited for |
+|---|---|
+| picture | a picture that shows the last step |
+| model | the first line of an answer |
+| answer | the rest of an answer that has begun |
+| sentence | the end of the sentence, with a step written already or with nothing else going on |
+| look | a step that was held until the model has seen a newer picture, until the next step is sent |
+| repeat | a step that was written again before the first one showed, until the next step is sent |
+| device | the device, which had a step and had not said how it ended |
+| check | the checker |
+| other | pauses of the server itself |
+
+An answer that comes fast for a picture from before the last step gains nothing here. The wait for the next step starts at the
+picture that shows the last one, a step from an older picture is not counted, and a question that was asked in vain is in the
+time since the step was done.
+
+#### Scorecard
+
+The targets are for a real computer. The values are simulated: medians and 95th percentiles over 270 requests, from the run
+above. "usual" has a hosted model that answers in 0.93 s (median), "fast model" one that answers in 0.17 s.
+
+| Wait | Target | usual, p50 / p95 | fast model, p50 / p95 |
+|---|---|---:|---:|
+| First useful step: last word to first step sent, server's clock | under 500 ms median | 901 / 1980 ms | 233 / 626 ms |
+| The same until the step is done, server's clock | | 1054 / 2221 ms | 417 / 905 ms |
+| The same on the computer's clock ("Word to first step") | | 1750 / 3422 ms | 852 / 2182 ms |
+| Next step that depends on the screen: picture to next step sent, server's clock | under 350 ms median, under 700 ms p95 | 869 / 1937 ms | 191 / 540 ms |
+| The same from the step done, server's clock | | 1007 / 2182 ms | 320 / 694 ms |
+| The same on the computer's clock ("Screen to next step") | | 1369 / 4845 ms | 662 / 3940 ms |
+
+Under the usual conditions no target is met. Between the picture and the next step, a wait is 930 ms on average: 795 ms for
+the model, 69 ms for the end of the sentence and 66 ms for steps written twice. With the fast model the server's side meets
+all three. The computer's clock does not, because the recogniser and the device's own hold are in it.
+
+The table after the counts says how sure each time on the computer's clock is. The slow end (p95) cannot be bounded at all with fewer than 72 times, and 200 bound it only
 roughly. The middle needs far fewer.
 
 To compare two servers, keep the tries of the first one. The second one then meets the same speech and programs:
@@ -227,7 +280,7 @@ The comparison shows the counts as well, because a step that goes out sooner als
 back ("the downloads … sorry, the documents"). How often that happens for real depends on how people pause, and that is made up
 here. Below that it compares try by try: how much sooner the same try went on average, with a 95 % range and the number of
 pairs. The time until the end counts only if both servers finished as asked. The range is about the random draws alone, over
-nine chosen requests. Other requests can give something else.
+ten chosen requests. Other requests can give something else.
 
 **What it cannot say.** The times of the recogniser and of a hosted model were measured, and those of the programs are
 assumed; [`conditions.py`](moments/conditions.py) says which is which. So it compares servers and conditions, and is no

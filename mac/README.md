@@ -47,10 +47,30 @@ that people see, and what is left out on purpose.
 
 ## Setup
 
-Setup opens the first time, and again from the Maximus menu under "Set up again...". It explains each permission before macOS asks, notices by itself when one
+Setup opens the first time, and again from the Maximus menu under "Set up again...". It has four steps:
+
+1. **Connect.** Where Maximus runs, and what goes there. A copy without `MaximusSignInAddress` offers only a server on this Mac or one of your own, and no
+   sign-in. The page checks the address and the token as Settings does, saves only with Continue, and says how the connection stands. Nothing is sent
+   before that.
+2. **Screen.** Screen Recording. Once it is allowed, the page shows what pointing looks like and asks when Maximus may look. Going on is the answer.
+   Without the permission the question is not on the page, and comes once after setup instead.
+3. **Control.** Accessibility. How to stop (Stop in the bar, Escape twice) stands above everything else there. Once it is allowed, one step can be shown:
+   it is drawn inside the setup window, and no real input is sent.
+4. **Voice.** The microphone and the download for speech, if wanted, and what a first request still lacks.
+
+Hidden apps, the shortcut for the bar and the rest are in Settings. Password managers are still hidden from the first start.
+
+**What setup says about data.** Requests, pictures and sound go from the Mac to the chosen server. What the server does with them, only the server
+knows: with a hosted model it sends requests and pictures on to that service (see `server/deploy/PRIVACY.md`). So setup promises only what the Mac
+does, names both cases, and repeats what the server in use said through `SetupHost.passedOn`. The app does not fill that in yet (`Session` keeps
+`hosted` from `maximus.ready` to itself), so until then setup always names both cases, and only the bar names the service.
+
+**Progress from the longer setup.** Setup had ten pages before. A saved page from then leads to a step of today: `screen` and `accessibility` stay,
+`hiddenApps` and `view` lead to Screen, `firstTask` to Voice, and every page before the server was chosen leads to Connect.
+
+It explains each permission before macOS asks, notices by itself when one
 is given, and offers to open Maximus again where macOS needs that. It then comes back to the same page. If a permission that was given is refused
-later, setup opens at that page the next time you come to it. Everything can be left out. The page for the server
-checks the address and the token as Settings does, saves only with Continue, and says how the connection stands. `Sources/MaximusSetup` knows nothing about the rest of the app: it reaches it through the
+later, setup opens at that page the next time you come to it. Everything can be left out. `Sources/MaximusSetup` knows nothing about the rest of the app: it reaches it through the
 protocol `SetupHost`, and the tests put a made-up one in its place.
 
 **A permission of an older copy.** macOS ties each entry under Privacy & Security to the signature of one copy of the app. For a copy with another
@@ -565,7 +585,13 @@ without a mouse.
   then takes the server for silent, although it got no picture that it could confirm.
 - An older server does not know the live view. Maximus says so, and sends the screen for requests only.
 - Without a server, asking for something in the real mode gets one fixed answer.
-- Model speed and keep focus are saved but do nothing yet. The server does not take them.
+- There is no setting for the model's speed: the contract has no field for it, and the server nothing that would take it.
+- While the bar's field holds words, key and text steps for other apps wait, and the bar says that you took over. Clicks go
+  on. Sending or clearing the words lets the steps go, and Resume does so at once. The core needs no rule for this: it is
+  told of the person's input for as long as the wait lasts. All these times are in `PauseTimes`.
+- "Keep focus on your app" only covers a plain click on a button, checkbox, radio button, disclosure triangle or link, which
+  the control's own app is asked to press. Everything else goes with the mouse as before. Keys and text always go to the app
+  in front, so they bring nothing forward. None of this was tried on a real Mac with real apps.
 - An older server ignores the custom instructions, and the app cannot tell.
 - After a lost connection in the middle of a task, a server with the live view cannot see whether the last step worked. It says so and ends the task. It does not
   repeat the step. A server with the live view deletes its pictures when a connection ends, so it has none from before the step to compare with.

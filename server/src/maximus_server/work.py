@@ -11,6 +11,7 @@ from dataclasses import replace
 from . import messages as m
 from .announcer import short_title
 from .gate import NO_PICTURE
+from .guiding import ONLY_SHOWN, may_go, only_shows
 from .hearing import must_finish
 from .lines import FAULTS, BadLine, Line, LineAssembler, parse_line, was_step
 from .models import End, ModelError
@@ -675,6 +676,8 @@ class Worker(Tidier):
         frame, waits = turn.frame or NO_PICTURE, (self._blind, self._rest_until)
         if objection is not None:
             self._block(action, *objection)
+        elif self._only_shown(action):
+            self._block(action, "only_shown", ONLY_SHOWN)
         elif self._hold_doubtful(action):
             turn.held += 1
         elif self._overtaken(action):
@@ -708,10 +711,20 @@ class Worker(Tidier):
                 turn.wrote = (*turn.wrote, action)
                 self._told_no = False
             held = not action.draws and self._older_runs()
-            if held or self._gate.queue or self._must_hear_all(action, frame):
+            # It is asked first, because it notes which words the model knew when it wrote the step.
+            if self._must_hear_all(action, frame) or held or self._gate.queue:
                 self._gate.queue.append((action, frame))
             else:
                 self._send(action, frame, publish)
+
+    def _only_shown(self, action: m.Action) -> bool:
+        """Whether a step would change something, though the person only asked to be shown where it is."""
+        if may_go(action) or self.task is None:
+            return False
+        heard = map(self._transcript.get, self._transcript.newest_last(self.task.utterances))
+        said = [u for u in heard if u is not None and not u.aside]
+        agreed = max((at + 1 for at, u in enumerate(said) if u.id in self._yeses), default=0)
+        return only_shows((u.text, u.typed) for u in said[agreed:])  # a yes to our question asks to do it
 
     def _release(self) -> None:
         """Sends steps that waited for the end of a sentence, if they still hold."""
@@ -729,13 +742,13 @@ class Worker(Tidier):
             return
         if self._turn is not None and self._turn.reread:
             return  # the model is reading newer words, and may drop them
-        if self._briefing.has_new_text(self._transcript, self.task.utterances):
-            if not self._speaking:
-                self._drop_queue()
-            return
+        unread = self._briefing.has_new_text(self._transcript, self.task.utterances)
+        unread = unread and not self._only_waited()
+        if unread and not self._speaking:
+            self._drop_queue()
         if self._older_runs():
             return
-        while self._gate.queue and not self._must_hear_all(*self._gate.queue[0]):
+        while self._gate.queue and not self._stays(*self._gate.queue[0], unread):
             action, frame = self._gate.take()
             objection = self._gate.objection(action, frame, self._refused_verbs())
             if objection is not None:
@@ -746,6 +759,10 @@ class Worker(Tidier):
                 self._not_done()
             else:
                 self._send(action, frame, self.runtime.publish)
+
+    def _only_waited(self) -> bool:
+        """Whether new words do not hold the first step that waits. :class:`.halting.Halter` knows."""
+        return False
 
     def _send(self, action: m.Action, frame: Frame, publish: Publish) -> None:
         if self.task is None:

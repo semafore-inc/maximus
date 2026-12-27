@@ -81,6 +81,11 @@ class Frames:
         self._names = {**others, **early}
         return True
 
+    def age(self, now: float) -> float | None:
+        """How long ago the newest picture came, in seconds. ``None`` without one."""
+        came = None if self.latest is None else self._came.get(self.latest.number)
+        return None if came is None else now - came
+
     def name(self, number: int, controls: tuple[Control, ...]) -> bool:
         """Takes in the names of the controls in a picture. ``False`` if that has not arrived yet.
 

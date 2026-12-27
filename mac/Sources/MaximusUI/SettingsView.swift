@@ -38,13 +38,10 @@ public struct SettingsView: View {
                 Picker("Action speed", selection: binding(\.actionSpeed)) {
                     ForEach(ActionSpeed.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
                 }
-                Picker("Model speed", selection: binding(\.modelSpeed)) {
-                    ForEach(ModelSpeed.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-                }
                 Picker("Keep focus on your app", selection: binding(\.keepFocus)) {
                     ForEach(KeepFocus.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
                 }
-                Text("Model speed and keep focus are only saved for now. The server does not take them yet.")
+                Text("With keep focus on, Maximus asks a button's own app to press it where it can, so your app stays in front. Automatic does that only while you write to Maximus.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             HearingSection(files: model.hearing, here: model.heardHere)

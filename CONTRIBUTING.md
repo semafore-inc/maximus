@@ -1,7 +1,7 @@
 # Contributing
 
-Maximus is at the design stage. The most useful contributions now are questions, problems and evidence about the
-documents in [docs](docs/).
+Maximus is at an early stage. The most useful contributions now are questions, problems and evidence about the
+code and the documents in [docs](docs/).
 
 ## Rules for every change
 

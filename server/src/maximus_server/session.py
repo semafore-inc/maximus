@@ -23,13 +23,13 @@ from .refusals import named_verbs, negated_verbs
 from .rules import may_limit, plain
 from .runtime import Runtime
 from .tasks import Task
-from .watching import Watcher
+from .waiting import Waiting
 
 #: How soon after a new connection the device repeats the numbers that are still open.
 AGAIN_S = 0.5
 
 
-class LiveSession(Watcher):
+class LiveSession(Waiting):
     """See the module text."""
 
     _stopped: bool = False  # until the device numbers a new request
@@ -237,7 +237,7 @@ class LiveSession(Watcher):
             self._trail.add(point)
 
     def control(self, control: m.Control) -> None:
-        """Stop, takeover, resume or clear_memory."""
+        """Stop, takeover, resume, clear_memory, or local: what the device did by itself."""
         if control.event == "stop":
             if control.epoch > self.epoch:
                 self.stop_acting(control.epoch)
@@ -249,7 +249,11 @@ class LiveSession(Watcher):
             self.counters["control_ignored"] += 1
             return
         self.adopt_epoch(control.epoch)
-        if control.event == "asked":
+        if control.event == "local":
+            # It asks for nothing. The model hears of it with the next request.
+            if control.local is not None:
+                self._briefing.note(m.what_was_done(control.local))
+        elif control.event == "asked":
             self._asked(control.ask, control.source)
         elif control.event == "takeover":
             self._paused = True

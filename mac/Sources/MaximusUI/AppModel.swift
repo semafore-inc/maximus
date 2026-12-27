@@ -61,7 +61,10 @@ extension LiveWish {
                 session.getReady()
                 questionBefore = session.isRead ? session.approval : nil
             }
-            if oldValue != fieldText { session.personTyped() }
+            if oldValue != fieldText {
+                session.personTyped()
+                session.draft(isEmpty: fieldText.isEmpty)
+            }
         }
     }
     /// The question that could be read when the person began to type.
@@ -527,10 +530,36 @@ extension LiveWish {
         return true
     }
 
+    /// The connection, the screen and the microphone in whole sentences, below the bar's icons. The person opens it.
+    public var showsDetails = false
+
+    /// What the person had asked for, before a button here sent it again in other words.
+    @ObservationIgnored private var sentFor: (sent: String, asked: String)?
+
+    /// What a request that was not finished came to, and what can be done about it now.
+    public var notFinished: NotFinished? {
+        guard let words = session.unfinished else { return nil }
+        let canSend = usesServer && session.linkState.isReady && !session.hasFailed && lack() == nil
+        return NotFinished(asked: sentFor?.sent == words ? sentFor?.asked ?? words : words, reply: session.reply, canSend: canSend)
+    }
+
+    /// A button below a request that was not finished. Two of them send a request that follows from it at once.
+    public func take(_ next: NextTry) {
+        guard let unfinished = notFinished, unfinished.offers.contains(next) else { return }
+        guard let request = next.request(for: unfinished.asked) else { return askAgain() }
+        lookAtPermissions()
+        if let missing = lack() { return say(missing) }
+        missing = nil
+        // To point, Maximus needs no hands.
+        if next == .goOn { sayHandsAreMissing() }
+        sentFor = (request, unfinished.asked)
+        session.submit(request)
+    }
+
     /// Puts the words of a request that was not finished back into the field. The person sends them, because some of it may
     /// have been done already.
     public func askAgain() {
-        guard fieldText.isEmpty, let words = session.unfinished else { return }
+        guard fieldText.isEmpty, let words = notFinished?.asked else { return }
         session.clearUnfinished()
         fieldText = words
         fieldRequests += 1

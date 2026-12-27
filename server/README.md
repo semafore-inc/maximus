@@ -166,6 +166,7 @@ results ------------------------- -+                                            
 | [`lines.py`](src/maximus_server/lines.py) | Reads the model's answer. See [LINE_FORMAT.md](LINE_FORMAT.md) |
 | [`gate.py`](src/maximus_server/gate.py), [`rules.py`](src/maximus_server/rules.py), [`refusals.py`](src/maximus_server/refusals.py), [`phrases.py`](src/maximus_server/phrases.py) | Hold back or block a proposal, such as closing a window after "don't close it" |
 | [`holding.py`](src/maximus_server/holding.py) | Keeps steps back: until a sentence is over, or until the model has seen a newer picture |
+| [`harmless.py`](src/maximus_server/harmless.py), [`clear.py`](src/maximus_server/clear.py) | Which steps may start while the person still speaks, and when a part of a sentence is over |
 | [`changes.py`](src/maximus_server/changes.py) | Whether the screen has changed since the model saw it, near a step or as a whole |
 | [`checker.py`](src/maximus_server/checker.py) | Compares the screen before and after, also when no step ran. Only a line with the exact label of a question counts |
 | [`tidying.py`](src/maximus_server/tidying.py), [`shorten.py`](src/maximus_server/shorten.py) | Keep the conversation with the model short |
@@ -174,6 +175,7 @@ results ------------------------- -+                                            
 | [`models/`](src/maximus_server/models) | The model interface, a client for vLLM, one for a hosted model, and a scripted model |
 | [`spending.py`](src/maximus_server/spending.py) | What a hosted model may cost, in a day and in a session |
 | [`speed.py`](src/maximus_server/speed.py) | How long each request waits for its first token and its first step. Numbers only |
+| [`waits.py`](src/maximus_server/waits.py), [`waiting.py`](src/maximus_server/waiting.py) | Where the person waited: from the last word to the first step, from the screen to the next one, and what each wait went into. Numbers only, in the log `maximus.waits` |
 | [`recognisers/`](src/maximus_server/recognisers) | The interface for a speech recogniser that you run, clients for vLLM and NeMo-Speech.cpp, and the start of one beside the server |
 | [`speech.py`](src/maximus_server/speech.py), [`joining.py`](src/maximus_server/joining.py) | The interface for speech to text, and one sentence made from its pieces |
 | [`newer.py`](src/maximus_server/newer.py) | What only a newer semafore than 0.1.1 can do |
@@ -204,6 +206,11 @@ Messages between the server and the device follow the [contract](../contract/REA
   into a field, choosing a row or a tab, opening a menu. The kind of step and the kind of control decide that, never what
   the control is called, so it holds in every language. Buttons, links, menu items, typing and keys wait for the end. The
   model says what kind a control is, and may be wrong. The device knows the real one and judges the step again.
+- **A switch starts once its part of the sentence is over.** A checkbox, a radio button or a switch is taken back with
+  one more click. In "turn on dark mode, and then open the …" it need not wait for the rest. The model says when a part
+  is over: it is shown the step again with the words that came since, and has to name it again after at least two more.
+  Newer words that it has not read hold the step only if they may stop or change the work. A plain button never starts
+  early, because nobody here knows whether it sends, buys or deletes ([`clear.py`](src/maximus_server/clear.py)).
 - **The work goes on while the person speaks.** More words alone stop nothing. Words that may limit or change the request,
   such as "but not" or "wait", hold every step until the model has read them. After a "no, wait" or a "don't", a step that
   the device cannot have begun is taken back at once. A text that is being typed goes on. If the step had run all the
@@ -385,6 +392,9 @@ Messages between the server and the device follow the [contract](../contract/REA
   takes 4 a second, of 1 MiB at most. The device reads the limits when it connects.
 - **Only the changed areas of a picture with semafore 0.1.1.** The device then sends whole pictures. A newer one also
   takes just the areas, and tells the device so when it connects. The model always gets the whole screen.
+- **The lock files name semafore 0.1.1,** because no newer one is released. So CI, the image and every build from them
+  run with one picture a second. [Which semafore runs](#which-semafore-runs) says how to see that, and what to do
+  once a newer one is out.
 
 ## Privacy
 
@@ -429,6 +439,26 @@ what must hold in all of them.
 
 Most tests run on a clock that jumps ahead, so they are quick and give the same result every time. The ones in
 `tests/test_end_to_end.py` use the real runtime over a real connection.
+
+### Which semafore runs
+
+The server says it in three places, so nobody has to guess:
+
+- **In its log, once at the start:** `semafore 0.1.1: pictures 1 a second, of at most 256 KiB, always whole`. With the
+  older one this is a warning.
+- **In `maximus.ready`, as `runtime`,** for each connection. The Mac app writes it to its log:
+  `log stream --predicate 'subsystem == "inc.semafore.maximus"'` shows `the server runs semafore ...` when it connects.
+  This also works where nobody can read the log of the server.
+- **In the log `maximus.speed`, for each request, as `picture age`:** how long ago the newest picture had come when the
+  model was asked. If there were several questions, it is the oldest. The line at the end of a session has the middle
+  and the slowest.
+
+All four lock files name the same semafore, and [`newer.py`](src/maximus_server/newer.py) says which one, as `LOCKED`,
+and what a build from them gets, as `FROM_LOCKS`. `tests/test_which_runtime.py` fails if they differ. **0.1.1 is named
+because it is the only release on the package index.** The newer one, 0.2.0, exists only as source: to try it, build a
+file from it as [above](#on-a-mac) and install that into your environment. Once it is released, CI fails until the lock
+files name it. Then write them again as below, with `--upgrade-package semafore`, and the two in `deploy/`
+([its README](deploy/README.md#tests) has the commands), and set `LOCKED` and `FROM_LOCKS` to what the tests then show.
 
 After you change the dependencies in `pyproject.toml`, write both lock files again:
 
