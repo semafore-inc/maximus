@@ -190,7 +190,7 @@ def _span(low: float | None, high: float | None) -> str:
 
 def compared(before: Mapping[str, Sequence[Try]], after: Mapping[str, Sequence[Try]]) -> str:
     """Two servers under the same conditions, with the same draws."""
-    lines = ["| before → after | " + " | ".join(_TIMES.values()) + " | " + " | ".join(_COUNTS.values()) + " |"]
+    lines = ["| before → after | " + " | ".join([*_TIMES.values(), *_COUNTS.values()]) + " |"]
     lines.append("|---|" + "---:|" * (len(_TIMES) + len(_COUNTS)))
     for name in [name for name in after if name in before]:
         old, new = moments(before[name]), moments(after[name])
