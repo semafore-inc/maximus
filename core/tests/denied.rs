@@ -100,6 +100,7 @@ fn typed_text_and_resume_lift_it_at_once() {
 fn a_noise_does_not_lift_it() {
     let mut app = denied();
     noise(&mut app);
+    app.now += common::VOICE_HOLD_MS;
     assert!(is_denied(&again(&mut app, "b", json!({"ask":1}), &json!({})), "b"));
     // Nothing that is no answer to the noise changes that, and more work on the older request is none.
     for (state, ask) in [("listening", 2), ("working", 1), ("ignored", 2)] {
@@ -127,6 +128,7 @@ fn words_that_the_server_takes_up_lift_it() {
 fn a_no_after_the_words_is_not_lifted_by_their_answer() {
     let mut app = App::working();
     noise(&mut app);
+    app.now += common::VOICE_HOLD_MS;
     app.act("a", json!({"ask":1}));
     let shown = find(&app.seen("a", "Send", json!({"app":"Mail"})), "approval_show").unwrap().clone();
     app.answer(&shown, false);

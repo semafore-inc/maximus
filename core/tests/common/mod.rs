@@ -161,6 +161,9 @@ pub fn typing() -> App {
     app
 }
 
+/// Steps wait for so long after somebody spoke up.
+pub const VOICE_HOLD_MS: u64 = 1_000;
+
 /// Speech that was not meant for Maximus.
 pub fn noise(app: &mut App) {
     app.send(json!({"event":"speech","state":"started"}));

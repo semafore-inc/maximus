@@ -4,6 +4,10 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+/// Whoever speaks up while a step waits may want something else. The first words are at the server after about 0.6 s, and
+/// it takes the step back then. So the step waits for this long from the first sound, and goes on if nothing came.
+const VOICE_HOLD_MS: u64 = 1_000;
+
 /// How the person asked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Source {
@@ -72,6 +76,14 @@ impl Asks {
 
     pub(super) fn is_speaking(&self) -> bool {
         self.speaking.is_some()
+    }
+
+    /// The newest words after this step whose request is open, and until when the step waits for them. That the server
+    /// answered is no reason to go on, because it also does so while it still thinks about them.
+    pub(super) fn voice_after(&self, step: Option<u64>) -> Option<(u64, u64)> {
+        let is_newer = |(number, ask): &(&u64, &Ask)| ask.source == Source::Speech && Some(**number) > step;
+        let (number, ask) = self.unsettled.iter().rev().find(is_newer)?;
+        Some((*number, ask.since.saturating_add(VOICE_HOLD_MS)))
     }
 
     pub(super) fn is_unsettled(&self, ask: Option<u64>) -> bool {

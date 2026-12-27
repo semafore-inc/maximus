@@ -119,13 +119,26 @@ impl Core {
     fn check_first(&mut self) {
         let Some(item) = self.queue.front() else { return };
         let Stage::Waiting { until, for_silence } = item.stage else { return };
-        let not_yet = until > self.now || (for_silence && self.asks.is_speaking()) || self.last_input.is_some();
+        let not_yet = until > self.now
+            || (for_silence && self.asks.is_speaking())
+            || self.held_by_voice().is_some()
+            || self.last_input.is_some();
         if not_yet || self.running.is_some() {
             return;
         }
         self.checks = self.checks.saturating_add(1);
         self.out.push(effect::check_target(&item.action, self.checks));
         self.set_stage(Stage::Checking { until: self.now.saturating_add(CHECK_LIMIT_MS), void: false });
+    }
+
+    /// Until when the first step waits, because the person spoke up after it was asked for, and the server may not have
+    /// heard yet what they want. If they were asked about it, their words may be the answer, which has rules of its own.
+    pub(super) fn held_by_voice(&self) -> Option<u64> {
+        let item = self.queue.front().filter(|item| item.asked.is_none())?;
+        let (words, until) = self.asks.voice_after(item.action.ask)?;
+        // A step for those words shows that the server has heard them, and still wants this one before.
+        let is_known = self.queue.iter().any(|later| later.action.ask >= Some(words));
+        (until > self.now && !is_known).then_some(until)
     }
 
     pub(super) fn set_stage(&mut self, stage: Stage) {
@@ -136,6 +149,9 @@ impl Core {
 
     /// Applies the safety rules to the first action, now that its real control is known.
     pub(super) fn decide(&mut self, seen: Observed) {
+        if self.held_by_voice().is_some() {
+            return self.set_stage(READY); // its control is read again after that
+        }
         let Some(item) = self.queue.front_mut() else { return };
         if seen.has_bad_element() {
             return self.finish_first(Ending::Refused, "bad_element");

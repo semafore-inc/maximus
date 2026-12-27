@@ -353,6 +353,7 @@ fn listening_changes_only_the_bar() {
     app.act("a", json!({}));
     noise(&mut app);
     assert_eq!(state(&task_for(&mut app, "t", 1, json!(2), "listening")), None);
+    app.at(app.now + common::VOICE_HOLD_MS, json!({"event":"tick"}));
     app.seen("a", "Bar", json!({}));
     assert_eq!(state(&app.done("a")).as_deref(), Some("listening"));
 
