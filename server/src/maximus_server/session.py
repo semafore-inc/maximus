@@ -380,6 +380,7 @@ class LiveSession(Halting):
         else:
             self._listen_until(self.options.silence if self._speech.cut else self.options.patience)
         self._unheard = False
+        self._limit_again()
         self._maybe_check()
         self._poke()
 
@@ -721,7 +722,7 @@ class LiveSession(Halting):
             self._asks.accept((update.utterance,))
             self._change(update.text)
         elif relation is Relation.HALTED:
-            self._halt(update.utterance)
+            self._stop_all(update.utterance)
         elif relation is not Relation.SAME:
             self._doubt_done()
         elif self._last_end != "wait" and self._turn is None:

@@ -300,9 +300,16 @@ Messages between the server and the device follow the [contract](../contract/REA
   in full, too. Only if the device itself sends the rest of the same utterance is the sentence whole after all.
 - **"Stop" stops at once, and the model says what it means.** Words that are only a "stop", a "never mind" or the like make
   the device drop every step that it has not finished, in the same moment and without a question to the model. Then the
-  model reads them. If the person gave the request up, it ends without a check. If they want something else, it goes on with
-  that, and if they spoke to somebody else, with the work. The steps of its first answer wait until it has written them
-  twice, so that a slip does nothing. If it cannot be reached, the request ends.
+  model reads them. If the person gave the request up, it ends without a check.
+  From then on, everything that goes wrong leaves the work stopped. A step runs again only if the model wrote it in two
+  answers that had read the stop. That alone is not enough, because a model may have missed the stop. The model must also
+  have said in an earlier answer what the stop meant: `ignore` for talk with somebody else, or `change` for another wish.
+  Or the person must have said something new, or that very word was offered in a question, as in "Save it or cancel?".
+  If the model misses the stop twice, nothing runs and the person gets one short question. If nobody answers that within 10
+  seconds, or the model does not say within 5 what was meant, the request ends without a word (`halted_ask` and `halted` in
+  [`runtime.py`](src/maximus_server/runtime.py)).
+  Only these few English words stop without a model. "Hör auf" or "arrête" hold the next steps like all new words, but a step
+  that is at the device already still runs, until the model has read them.
 - **No words tell the server whom they are for.** "Hi Anna, open the settings" may be a request. Only the model says that
   something was meant for somebody else. If the end of such a sentence gets lost before the model has read it, the server
   asks for it again.

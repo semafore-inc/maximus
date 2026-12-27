@@ -91,6 +91,10 @@ class Options:
     #: up to 10 s to say that the sound has stopped, and that is better news.
     silence: float = 12.0
     unheard: float = 1.0  #: How long speech with a missing piece has to clear up before we ask again.
+    #: How long the model has after a "stop" to say what it meant, and the person if we ask whether to go on.
+    #: Then the request is over.
+    halted: float = 5.0
+    halted_ask: float = 10.0
     say_again: float = 30.0  #: How long the person has to say it again. Then those words are left out.
     #: After this long without any answer, new words are asked about at once. No model that works is so slow.
     silent: float = 8.0

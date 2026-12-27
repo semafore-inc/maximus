@@ -106,7 +106,9 @@ def test_cancel_that_can_be_about_something_on_the_screen():
         await asyncio.sleep(1)
         await s.say("cancel that", utterance="u2")
 
-    s = play(scene, [STEP, UNDO, UNDO, "done"])
+    means = 'change "undo the order"'
+    then = by_words(orders=STEP, not_sent_yet=UNDO + "done", request_changed=UNDO, cancel_that=means)
+    s = play(scene, then=then)
     assert s.labels == ["Bar", "Undo the order"]
     assert s.check_model.asked  # it did something, so that is looked at as always
 
@@ -121,7 +123,13 @@ def test_a_step_after_a_stop_goes_out_only_if_the_model_writes_it_twice():
 
     def slips(talk):
         newest = talk.messages[-1].text
-        return NEXT + UNDO if '"stop"' in newest else "done" if "not sent yet" in newest else "wait"
+        return (
+            NEXT + UNDO
+            if 'heard (finished): "stop"' in newest
+            else "done"
+            if "not sent yet" in newest
+            else "wait"
+        )
 
     s = play(scene, [STEP], then=slips)
     assert s.labels == ["Bar"]
@@ -135,7 +143,7 @@ def test_work_goes_on_if_the_stop_was_for_somebody_else():
         s.show()
         await s.say("stop", utterance="u2")
 
-    s = play(scene, [STEP, "ignore", NEXT + "done"], obey=False, seconds=1)
+    s = play(scene, [STEP, "ignore", NEXT, NEXT + "done"], obey=False, seconds=1)
     assert s.labels == ["Bar", "Legend"]
 
 
@@ -203,7 +211,7 @@ def goes_back_to_the_old_step(talk):
 @pytest.mark.parametrize("final", [True, False])
 @pytest.mark.parametrize("chatter", ["did you eat yet Sam", "open the window please"])
 def test_talk_after_a_stop_does_not_let_the_old_step_go_unasked(chatter, final):
-    """No word decides that the person wants to go on. Only a step that the model wrote twice does."""
+    """No word decides that the person wants to go on. Only a step does that the model wrote twice since."""
 
     async def scene(s):
         await s.say("make a bar chart with a legend")
@@ -212,7 +220,7 @@ def test_talk_after_a_stop_does_not_let_the_old_step_go_unasked(chatter, final):
         await s.say(chatter, utterance="u3", gap=0.1)
 
     s = play(scene, [STEP], then=goes_back_to_the_old_step, first=0.1)
-    assert s.session.counters["held_after_halt"] == 1
+    assert s.session.counters["held_after_halt"] in (1, 2)  # the first answer may not know the chatter yet
 
 
 def test_an_ignore_for_later_words_says_nothing_about_the_stop():
@@ -262,7 +270,8 @@ def test_a_new_step_that_still_waits_is_not_lost_with_the_done_after_it():
         await s.say("cancel that", utterance="u2", gap=1)
         s.finish(s.actions[0]["id"], "cancelled")
 
-    then = by_words(orders=STEP, not_sent_yet=UNDO + "done", cancel_that=UNDO)
+    means = 'change "undo the order"'
+    then = by_words(orders=STEP, not_sent_yet=UNDO + "done", request_changed=UNDO, cancel_that=means)
     s = play(scene, then=then, obey=False, stage=Lost)
     assert s.labels == ["Bar", "Undo the order"]
 

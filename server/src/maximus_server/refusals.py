@@ -451,9 +451,10 @@ def _read_all(
             back = _taken_back(question.verbs)
             refused = _without(refused, back | _named_again(refused, question.words))
             asked |= question.verbs
-        if one.refuses:
-            refused |= reader.question(one.refuses).verbs
         text = reader.text(one.text)
+        if one.refuses:
+            chosen = frozenset[str]().union(*(sentence.wanted for sentence in text.sentences))
+            refused |= reader.question(one.refuses).verbs - chosen  # "cancel", after "Save it or cancel?"
         for sentence in text.sentences:
             found = sentence.refused
             if one.how is How.ASIDE:
@@ -462,7 +463,9 @@ def _read_all(
             sends = {"send"} if sentence.sends else set[str]()
             again = set[str]() if found else _named_again(refused, sentence.words)
             refused = _without(_without(refused, sends | again) | found, _taken_back(sentence.wanted))
-            asked |= sends | sentence.wanted | {verb[1:] for verb in found if verb.startswith("?")}
+            # The "cancel it" that takes all of it back does not ask to press "Cancel", but may mean that.
+            wanted = sentence.wanted if text.taken_back is None else sentence.wanted & text.taken_back
+            asked |= sends | wanted | {verb[1:] for verb in found if verb.startswith("?")}
         if text.taken_back is not None:
             asked |= text.taken_back
             refused |= asked

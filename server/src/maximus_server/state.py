@@ -143,9 +143,6 @@ class State(Announcer):
         self._told_no = False  # the last step was blocked because the person had said no to it
         self._past: dict[str, Step] = {}  # steps of work that is over. The person may still say no to one
         self._change_told = False
-        self._halted_by: str | None = None  # what stopped everything, until the model says what it meant
-        self._first_after_halt: Turn | None = None  # its first answer after that which has a step
-        self._halt_read = False  # it has answered while the person used the computer
         self._last_end: str | None = "wait"
 
     def instructions(self, given: m.Instructions) -> None:
