@@ -46,6 +46,36 @@ import Testing
         func settle() { clock.advance(by: 700) }
     }
 
+    /// It would jump just as the person presses. The bar grows with the card, and the look at a field can come again.
+    @Test func theBarStaysWhereItIsWhileItAsks() throws {
+        let desk = Desk(), bar = BarWindow(model: desk.model, isSeen: { _ in true })
+        bar.fit()
+        bar.settle()
+        let screen = try #require(NSScreen.screens.first).frame, leave = try #require(desk.model.session.onField)
+        func type(at place: NSRect) { leave(BarSpot.turned(place.insetBy(dx: 40, dy: 10), under: screen)) }
+        // At the top of the screen the bar grows downwards. On a small screen it can only leave the field for the bottom, and grows upwards there.
+        func hasStayed(at place: NSRect) -> Bool {
+            let now = bar.panel.frame
+            return now.minX == place.minX && (now.maxY == place.maxY || now.minY == place.minY)
+        }
+        let home = bar.panel.frame
+        type(at: home)
+        let away = bar.panel.frame
+        #expect(!hasStayed(at: home))
+        desk.ask("d1")
+        #expect(desk.model.session.approval != nil)
+        type(at: away)
+        #expect(hasStayed(at: away), "the field is looked at again")
+        bar.panel.setContentSize(NSSize(width: away.width, height: away.height + 200))
+        #expect(hasStayed(at: away), "the card makes the bar larger")
+        desk.core.next = [["effect": "approval_hide", "approval": "d1"]]
+        desk.link.onEvent?(.say([:]))
+        desk.clock.advance(by: 10)
+        #expect(desk.model.session.approval == nil)
+        bar.settle()
+        #expect(!hasStayed(at: away), "now it may leave the field")
+    }
+
     @Test func theCardSaysWhatTheCoreSays() throws {
         let desk = Desk()
         desk.ask("d1", "Send “Hi” to Mom?", (1...5).map { ["name": "\($0)", "value": "x"] })
