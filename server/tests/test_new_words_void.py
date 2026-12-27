@@ -5,8 +5,8 @@ import asyncio
 import pytest
 from stage import play
 
-BLUE = 'click 100 100 button "Blue"\n'
-RED = 'click 200 100 button "Red"\n'
+BLUE = 'click 100 100 tab "Blue"\n'
+RED = 'click 200 100 tab "Red"\n'
 
 
 @pytest.mark.parametrize(
@@ -65,7 +65,7 @@ def test_a_finished_sentence_is_read_first_although_the_next_one_has_begun():
         await s.say("the one from march", utterance="u2", gap=0.05)
         await s.say("so anyway", utterance="u3", gap=4, final=False)
 
-    s = play(scene, ['click 500 300 button "Report"'], then='click 500 400 button "March"', first=1.0)
+    s = play(scene, ['click 500 300 tab "Report"'], then='click 500 400 tab "March"', first=1.0)
     assert s.labels[0] == "March"
 
 

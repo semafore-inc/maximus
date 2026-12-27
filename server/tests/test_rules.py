@@ -57,11 +57,11 @@ def test_other_things_are_not_blocked(text, action):
 
 
 @pytest.mark.parametrize("label", ["Send", "Delete", "Buy now", "Close", "Share…", "Empty Trash"])
-def test_consequential_controls_wait_for_the_end_of_the_sentence(label):
+def test_a_button_with_such_a_name_needs_finished_speech(label):
     assert needs_finished_speech(click(label))
 
 
-def test_harmless_steps_do_not_wait():
+def test_other_steps_are_not_final():
     assert not needs_finished_speech(click("Bar"))
     assert not needs_finished_speech(Action("open_app", app="Send"))
     assert not needs_finished_speech(Action("highlight", x=1, y=1, text="Send"))

@@ -8,9 +8,10 @@ from itertools import pairwise
 from . import messages as m
 from .changes import has_changed, moved_by_itself
 from .gate import NO_PICTURE
+from .harmless import only_moves_around
 from .moved import has_moved
 from .proof import Prover
-from .rules import may_limit, needs_finished_speech, plain
+from .rules import may_limit
 from .runtime import Publish
 from .seeing import Frame
 from .state import Turn
@@ -49,15 +50,7 @@ class Holder(Prover):
 
     def _must_hear_all(self, action: m.Action) -> bool:
         """Whether a step must not start from half a sentence."""
-        return needs_finished_speech(action) or (
-            action.kind == "type" and self._is_being_said(action.text or "")
-        )
-
-    def _is_being_said(self, text: str) -> bool:
-        """Whether an unfinished sentence ends with this text, so that more of it may follow."""
-        words = plain(text).split()
-        said = (plain(self._transcript.text(name)).split() for name in self._open)
-        return bool(words) and any(one[-len(words) :] == words for one in said)
+        return not only_moves_around(action)
 
     # ---- a screen that may have changed ---------------------------------------------------------
 

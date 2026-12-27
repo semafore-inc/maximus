@@ -200,6 +200,10 @@ Messages between the server and the device follow the [contract](../contract/REA
   They block too much rather than too little, and are only a backstop behind the model and the question on the device.
 - **The device alone decides which step needs a yes.** It reads the real control, and its rules do not depend on the
   language. The server has no list of its own for that, and does not ask in its place.
+- **Only what should change nothing starts before the sentence is over:** opening an app, scrolling, putting the caret
+  into a field, choosing a row or a tab, opening a menu. The kind of step and the kind of control decide that, never what
+  the control is called, so it holds in every language. Buttons, links, menu items, typing and keys wait for the end. The
+  model says what kind a control is, and may be wrong. The device knows the real one and judges the step again.
 - **The work goes on while the person speaks.** More words alone stop nothing. Words that may limit or change the request,
   such as "but not" or "wait", hold every step until the model has read them. After a "no, wait" or a "don't", a step that
   the device cannot have begun is taken back at once. A text that is being typed goes on. If the step had run all the
