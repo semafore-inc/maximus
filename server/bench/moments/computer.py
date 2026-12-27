@@ -16,6 +16,7 @@ from maximus_server.session import LiveSession
 from .conditions import Conditions, Draws, Spread
 from .requests import Request, Step
 
+LONGEST_HOLD_S = 4.0  #: New voices hold one step for so long at most (the core's ``LONGEST_HOLD_MS``).
 CLOCK = (960, 0, 30, 10)  #: Where a clock stands in the menu bar.
 APART_S = 1e-6  #: Two timers for the same moment may run in any order.
 
@@ -59,7 +60,9 @@ class Computer:
     _rev: int = 0
     _busy: bool = False
     _came: dict[str, float] = field(default_factory=dict)  #: When each step came.
-    _voice: tuple[int, float] = (0, float("-inf"))  #: The number of the newest words, and when they began.
+    #: When each voice began, by the number of its words. Without those for somebody else.
+    _voices: dict[int, float] = field(default_factory=dict)
+    _held: dict[str, float] = field(default_factory=dict)  #: Since when a voice holds a step.
     _over: dict[int, float] = field(default_factory=dict)  #: When the person had said each of their words.
     _until: float = 0.0  #: The first step waits until then, because its sentence may go on.
     _timer: asyncio.TimerHandle | None = None  #: When to look at the first step again.
@@ -94,10 +97,16 @@ class Computer:
 
     def _take(self, topic: str, data: dict[str, Any]) -> None:
         if topic == m.TASK:
-            self.ended = data["state"] if data["state"] in ("done", "failed", "asking", "ignored") else ""
+            state = data["state"]
+            if state == "ignored":
+                self._voices.pop(data["ask"], None)
+                self.ended = self.ended if self._voices else state  # nothing else to do if nobody else spoke
+            else:
+                self.ended = state if state in ("done", "failed", "asking") else ""
             if data["rev"] > self._rev or self.ended:
                 self._rev = max(self._rev, data["rev"])
                 self._drop()
+            self._next()
         elif topic == m.ACTION and data["kind"] in m.INPUT_KINDS:
             self._queue = (*self._queue, data)
             self._came[data["id"]] = _now()
@@ -169,19 +178,23 @@ class Computer:
 
     def _voice_holds(self, data: dict[str, Any]) -> float:
         """Until when it waits because of a newer voice. A step for those words shows that they were heard."""
-        words, began = self._voice
-        is_older = all(one["ask"] < words for one in (data, *self._queue))
-        return began + self.conditions.voice_hold if self.conditions.voice_hold and is_older else 0.0
+        newest = max(self._voices, default=0)
+        if not self.conditions.voice_hold or any(one["ask"] >= newest for one in (data, *self._queue)):
+            return 0.0
+        until = self._voices[newest] + self.conditions.voice_hold
+        if until <= _now():
+            return 0.0
+        return min(until, self._held.setdefault(data["id"], _now()) + LONGEST_HOLD_S)
 
     def hears_voice(self, number: int) -> None:
         """The person begins to say something new."""
         self.hears_silence()
-        self.speaking, self._voice = True, (number, _now())
-        self._over[number] = float("inf")
+        self.speaking = True
+        self._voices[number], self._over[number] = _now(), float("inf")
 
     def hears_silence(self) -> None:
         """The person has finished what they were saying."""
-        self.speaking, words = False, self._voice[0]
+        self.speaking, words = False, max(self._over, default=0)
         if self._over.get(words) == float("inf"):
             self._over[words], self._until = _now(), 0.0
             self._next()

@@ -52,6 +52,8 @@ class Conditions:
     shown: Spread = Spread(0.186, 0.652)
     #: From the end of the silence to the final text. Measured with the same one.
     final: Spread = Spread(0.132, 0.306)
+    #: From the first sound of a voice until the device knows that somebody speaks. Assumed.
+    voice: Spread = Spread(0.1, 0.25)
     silence: float = 0.5  #: The Mac app takes a sentence for finished after this long.
     misheard: float = 0.0  #: How often a word is first shown as another one. Assumed.
     #: Until a hosted model has answered. Measured over one morning.

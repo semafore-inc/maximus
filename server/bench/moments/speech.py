@@ -7,11 +7,12 @@ from dataclasses import dataclass
 
 from maximus_server.messages import Word, WordUpdate
 
-from .conditions import Conditions, Draws
+from .conditions import Conditions, Draws, Spread
 
 WORD_S = 0.28
-BETWEEN_S = 1.2  #: Between two sentences.
+LEAST_PAUSE_S = 0.7  #: After a shorter one, the app still takes both sentences for one.
 APART_S = 0.001  #: Two texts never come at once, and never in another order.
+PAUSE = Spread(1.2, 2.5)  #: Between two sentences. Assumed.
 WRONG = "um"  #: What a misheard word looks like at first.
 
 
@@ -24,7 +25,12 @@ class Sound:
     end: float
 
 
-def sounds(says: Sequence[str], start: float = 0.0) -> tuple[tuple[Sound, ...], ...]:
+def pause(draws: Draws) -> float:
+    """How long somebody waits before the next sentence. The same try has the same pauses in every run."""
+    return max(LEAST_PAUSE_S, draws.time("pause", PAUSE))
+
+
+def sounds(says: Sequence[str], draws: Draws, start: float = 0.0) -> tuple[tuple[Sound, ...], ...]:
     """The words of each sentence on the clock."""
     spoken = []
     for sentence in says:
@@ -32,7 +38,7 @@ def sounds(says: Sequence[str], start: float = 0.0) -> tuple[tuple[Sound, ...], 
         spoken.append(
             tuple(Sound(word, start + n * WORD_S, start + (n + 1) * WORD_S) for n, word in enumerate(words))
         )
-        start += len(words) * WORD_S + BETWEEN_S
+        start += len(words) * WORD_S + pause(draws)
     return tuple(spoken)
 
 
