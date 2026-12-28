@@ -39,20 +39,38 @@ A release is these four files:
 `MaximusCommit` in its `Info.plist`. The script cannot check the folder of the client library in that way, so look at it yourself.
 
 **The hosted Maximus** is offered only if `MaximusSignInAddress` in `App/Info.plist` holds the address of its sign-in service. It is empty now. A release takes it only from that
-file, says which one it is, and stops if `MAXIMUS_SIGN_IN_ADDRESS` is still set in the shell. See "The hosted Maximus" in [README.md](README.md).
+file, says which one it is, and stops if `MAXIMUS_SIGN_IN_ADDRESS` is still set in the shell. See [A Maximus that somebody hosts](docs/hosted.md).
 
 **The connection to a server** comes from the client library. Name its folder in `MAXIMUS_CLIENT`, as [README.md](README.md) says. A release
 without it is refused, because it could do nothing for people. A trial copy is still made, and the script says what is missing.
 The library is linked into the program and has no file of its own to sign. If that ever changes, the script stops and names the new file.
 
+### When the client library is published
+
+Nobody outside can use Maximus before this has happened. **In the repository of semafore-sdk,** somebody who may publish there:
+
+1. Publishes version 0.2.0 of the Python package `semafore` on PyPI, with files for macOS on Apple silicon (`macosx_11_0_arm64`) **and** Intel
+   (`macosx_11_0_x86_64` or older), and for Linux, where the tests run.
+2. Puts the Swift part into the public repository `semafore-inc/semafore-sdk`, with `Package.swift` in its root and the product `SemaforeClient`.
+3. Pushes the tag `0.2.0` or `v0.2.0` there. SwiftPM finds the version through it.
+
+**Then here,** in one pull request:
+
+1. In `Package.swift`, `let publishedClient: Version? = "0.2.0"`. Run `swift package resolve`, and commit `Package.resolved` with it.
+2. In `../server`, write the four lock files again. [Which semafore runs](../server/README.md#which-semafore-runs) has the commands, and
+   `tests/test_which_runtime.py` says what is left to change, one failure at a time.
+3. Run `scripts/licences.py /tmp/licences.txt`. If it stops at the client library, read its licence and add the checksum as the script says.
+4. In `../README.md`, remove the box at the top and the section "The client library". Run `./start.sh` in a fresh clone, without any variable.
+
+Only the Swift part is needed for the app to work. With semafore 0.1.1 the server takes one picture a second in place of four, and the app sends whole ones.
+
 **Until the library is published, the GitHub workflow cannot make a release:** for a tag, its first job stops with that message. A release made on your own Mac works, with
-`MAXIMUS_CLIENT` for `build` and `MAXIMUS_KEYS` for `finish`. After that, put a versioned
-dependency into `Package.swift` in place of the variable.
+`MAXIMUS_CLIENT` for `build` and `MAXIMUS_KEYS` for `finish`.
 
 The version is in one place, the file `VERSION`. It must go up with every release.
 
 `Licences.txt` in the app is made anew by `scripts/licences.py` on every build, from what is really in it: the Rust packages, the Rust
-standard library, Sparkle and the client library. A part without a licence text, or with a licence that is not on the list in that file, stops the build.
+standard library, Sparkle, the client library, Python and the packages of the server. A part without a licence text, or with a licence that is not on the list in that file, stops the build.
 
 ## Set up once
 

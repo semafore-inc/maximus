@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import time
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping
 from contextlib import aclosing
 from typing import Any
@@ -13,7 +14,7 @@ import httpx
 from ..conversation import Conversation
 from . import End, ModelError
 from .held import IN_PIXELS, IN_THOUSANDTHS
-from .posting import posted
+from .posting import posted, sent
 from .profile import DEFAULT, PIXELS, Profile
 
 log = logging.getLogger("maximus.model")
@@ -70,7 +71,8 @@ class VllmModel:
     async def stream(self, conversation: Conversation, *, max_tokens: int) -> AsyncGenerator[str | End, None]:
         """See :class:`~maximus_server.models.ActionModel`. Held to the line format if the profile says so."""
         if self._lines is None:
-            answer = self._answer(self._question(conversation, max_tokens + self._more_room))
+            question = self._question(conversation, max_tokens + self._more_room)
+            answer = self._told(question, conversation.pictures)
         else:
             answer = self.stream_matching(conversation, max_tokens=max_tokens, pattern=self._lines)
         async with aclosing(answer) as pieces:
@@ -85,17 +87,29 @@ class VllmModel:
         if self.takes_patterns:
             held = self._question(conversation, most, structured_outputs={"regex": pattern})
             try:
-                async with aclosing(self._answer(held)) as pieces:
+                async with aclosing(self._told(held, conversation.pictures)) as pieces:
                     async for piece in pieces:
                         yield piece
                 return
             except _Refused:
                 refused = True
-        async with aclosing(self._answer(self._question(conversation, most))) as pieces:
+        plain = self._question(conversation, most)
+        async with aclosing(self._told(plain, conversation.pictures)) as pieces:
             async for piece in pieces:
                 if refused and self.takes_patterns:  # the same question works without one
                     self.takes_patterns = False
                     log.warning("the model server takes no patterns. It is asked without them from now on")
+                yield piece
+
+    async def _told(self, question: Mapping[str, Any], pictures: int) -> AsyncGenerator[str | End, None]:
+        """The answer, and a line in the log about how fast it was."""
+        asked, began = time.monotonic(), None
+        async with aclosing(self._answer(question)) as pieces:
+            async for piece in pieces:
+                if isinstance(piece, End):
+                    _tell(piece, asked, began, sent(question, pictures))
+                else:
+                    began = began or time.monotonic()
                 yield piece
 
     async def _answer(self, question: Mapping[str, Any]) -> AsyncGenerator[str | End, None]:
@@ -141,6 +155,17 @@ class VllmModel:
         if self._http is not None:
             await self._http.aclose()
             self._http = None
+
+
+def _tell(end: End, asked: float, began: float | None, much: str) -> None:
+    """How fast an answer was and how much was read for it, without a word of it."""
+    first = "none" if began is None else f"{(began - asked) * 1000:.0f} ms"
+    log.info(
+        "an answer: first token %s, whole %.0f ms, %s tokens read (%s known), %s more%s, %s",
+        first, (time.monotonic() - asked) * 1000,
+        end.prompt_tokens, end.cached_tokens, end.output_tokens,
+        " with thinking" if end.thought else "", much,
+    )  # fmt: skip
 
 
 async def _events(response: httpx.Response) -> AsyncIterator[dict[str, Any]]:

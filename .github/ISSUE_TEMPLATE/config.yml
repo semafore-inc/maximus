@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: A security problem
+    url: https://github.com/semafore-inc/maximus/security/advisories/new
+    about: Please report it in private, and not as an issue.

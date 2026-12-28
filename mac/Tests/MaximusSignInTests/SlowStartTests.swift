@@ -6,7 +6,7 @@ import Testing
 
 @testable import MaximusSignIn
 
-/// The person's own app at Semafore after a quiet time: a machine has to start first, and the platform holds the caller meanwhile.
+/// A hosted server after a quiet time: a machine has to start first, and the platform holds the caller meanwhile.
 /// Everything here is real but the network, the platform and the time.
 @MainActor struct SlowStartTests {
     /// Made up. It is ready at a certain time, whoever calls.
@@ -86,7 +86,7 @@ import Testing
     @Test(arguments: [80, 100, 145] as [UInt64]) func theRequestRunsOnceTheMachineIsThere(_ seconds: UInt64) {
         ask(readyAfter: seconds)
         pass(seconds: 5)
-        #expect(session.words.headline == "Waiting for Semafore. If Maximus has to start there, this can take up to 2 minutes")
+        #expect(session.words.headline == "Waiting for the server. If it has to start first, this can take up to 2 minutes")
         #expect(session.words.state == "Waiting" && session.words.buttons == [.stop, .settings])
         pass(seconds: Int(seconds) - 6)
         #expect(session.linkState == .waiting(.held(isLong: seconds > 124)) && platform.sent.isEmpty)

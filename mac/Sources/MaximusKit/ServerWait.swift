@@ -1,9 +1,9 @@
 /// The server has no place for a connection yet, and says so. This is no failure: the app asks again by itself, for as long as
-/// somebody wants the connection. Only the person's own app at Semafore has a limit.
+/// somebody wants the connection, unless ``ServerConnection`` was made with a limit.
 public enum ServerWait: Sendable, Equatable {
     /// It is starting, because somebody asked. Roughly how many minutes are left, if anybody can say.
     case starting(minutes: Int?)
-    /// A call to Semafore has no answer yet. Most likely a copy of the server has to start there, and the call is let in as soon as that is
+    /// A call has no answer yet. Most likely a copy of the server has to start first, and the call is let in as soon as that is
     /// ready. The network can be the reason as well, so the words have to be true for both. `isLong`: it took longer than ``promisedMs``.
     case held(isLong: Bool)
     /// Every place is taken.
@@ -29,8 +29,8 @@ public enum ServerWait: Sendable, Equatable {
         case .starting(nil): "Maximus is starting. This can take a while"
         case .starting(1): "Maximus is starting. About a minute left"
         case .starting(let minutes?): "Maximus is starting. About \(minutes) minutes left"
-        case .held(false): "Waiting for Semafore. If Maximus has to start there, this can take up to 2 minutes"
-        case .held(true): "Still waiting for Semafore. This can take a while"
+        case .held(false): "Waiting for the server. If it has to start first, this can take up to 2 minutes"
+        case .held(true): "Still waiting for the server. This can take a while"
         case .full: "All places are taken. Maximus keeps trying"
         case .busy: "The Maximus server has too much to do at the moment. Maximus keeps trying"
         case .cannotStart: "The Maximus server cannot start. Please tell whoever runs it"
@@ -41,7 +41,7 @@ public enum ServerWait: Sendable, Equatable {
     public var overWords: String {
         switch self {
         case .starting: "Maximus did not start in time. Press Retry to go on waiting, or try again later."
-        case .held: "Semafore did not answer in time. Press Retry to go on waiting, or try again later."
+        case .held: "The server did not answer in time. Press Retry to go on waiting, or try again later."
         case .full: "All places are still taken. Press Retry to go on waiting, or try again later."
         case .busy: "The Maximus server still has too much to do. Press Retry to go on waiting, or try again later."
         case .cannotStart, .madeRoom: words

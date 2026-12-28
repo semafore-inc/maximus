@@ -4,22 +4,27 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import aclosing
 from dataclasses import replace
 
 from . import messages as m
 from .announcer import short_title
+from .conversation import Part
 from .gate import NO_PICTURE
+from .guiding import Guided
 from .hearing import must_finish
-from .lines import FAULTS, BadLine, Line, LineAssembler, parse_line, was_step
+from .intent import Watchful
+from .lines import FAULTS, BadLine, Line, LineAssembler, parse_line, shape_of, was_step
+from .mending import mended
 from .models import End, ModelError
+from .planner import TaskPlan
+from .references import spelled
 from .rules import may_limit, needs_finished_speech
 from .runtime import Publish
 from .seeing import Frame
 from .state import Turn
 from .tasks import Step, describe, ends_with, leaves, same_place
-from .tidying import Tidier
 from .trying import AIMS, but_first, what_ran
 
 log = logging.getLogger("maximus.session")
@@ -36,11 +41,12 @@ DECIDE = (
 )
 
 
-class Worker(Tidier):
+class Worker(Guided, Watchful):
     """State and work of one session. :class:`~maximus_server.session.LiveSession` adds the inputs."""
 
     _start_over = ""  #: What the model is told when it looks at the request afresh. Empty: it does not.
     _look: object | None = None  # a question that is forgotten if nothing comes of it
+    _sharp_parts: Callable[[], tuple[Part, ...]]  # what it returns goes to the model too. feed.py has it
 
     def _change(self, title: str, *, kind: str = "changed") -> None:
         """A real change: the device drops what is waiting, and the model starts again from here."""
@@ -132,8 +138,10 @@ class Worker(Tidier):
         if self.task is None or self._rests or self._way_out.waits:
             return None
         if self._look_after is not None:
+            self._note_waits(look=self._look_until - now)
             return max(0.001, self._look_until - now)
         if self._sees_nothing_new():
+            self._note_waits(nothing_new=1.0)
             return None if self._failure is not None else max(0.001, self._until_unseen())
         if self._failure is not None and not self._briefing.has_new_text(
             self._transcript, self.task.utterances
@@ -147,17 +155,47 @@ class Worker(Tidier):
             due.append(self._last_words + self.options.pause - now)
         if self._go_on and self._finishing is None and not self._undecided():
             waits = (self._until_seen(now), self._until_newer(), self._until_last_shows(now))
+            self._note_waits(seen=waits[0], newer=waits[1], last_shows=waits[2], rest=self._rest_until - now)
             due.append(max(*waits, self._rest_until - now))
         if self._nudge_at is not None and not self._speaking:
             due.append(self._nudge_at - now)
         due += self._more_due(now)
         if not due:
+            self._note_waits(
+                no_cause=1.0, undecided=float(self._undecided()), finishing=float(self._finishing is not None)
+            )
             return None
         # Without a picture of the last step, the model may do it again, or add the rest of a text once more.
-        delay = max(0.0, min(due), self._asks.wait_for_number(now), self._until_seen(now, words=True))
+        number, seen = self._asks.wait_for_number(now), self._until_seen(now, words=True)
+        self._note_waits(due=min(due), number=number, seen_words=seen)
+        delay = max(0.0, min(due), number, seen)
         if not self._has_current_picture():
+            self._note_waits(first_picture=self.task.started + self.options.first_picture - now)
             delay = max(delay, self.task.started + self.options.first_picture - now)
         return delay
+
+    #: The shapes of the lines that were dropped from the answer under way. No word of them.
+    _dropped_shapes: tuple[str, ...] = ()
+
+    #: What put the next question off, by name, and since when. Names only: for the log of a question.
+    _waited_for: dict[str, float] = {}  # noqa: RUF012  it is replaced, never changed
+
+    def _note_waits(self, **waits: float) -> None:
+        """Remembers which waits hold the next question, from the first time each did."""
+        new = {
+            name: self._now() for name, wait in waits.items() if wait > 0.02 and name not in self._waited_for
+        }
+        if new:
+            self._waited_for = {**self._waited_for, **new}
+
+    def _take_waits(self) -> str:
+        """What held this question and for how long, longest first. Then it starts anew."""
+        waited, self._waited_for = self._waited_for, {}
+        now = self._now()
+        long = sorted(
+            ((now - since, name) for name, since in waited.items() if now - since > 0.05), reverse=True
+        )
+        return ", ".join(f"{name} {held * 1000:.0f} ms" for held, name in long) or "nothing"
 
     def _ask_how_to_begin(self) -> bool:
         """Asks once instead of ending a request that nothing was tried for. ``False`` if that was done."""
@@ -175,6 +213,7 @@ class Worker(Tidier):
         click with other steps in between, as on the keys of a calculator.
         """
         if self._still_waits(action, turn):
+            self._keep_picture(action, turn)
             return True
         several = action.kind in ("key", "scroll")
         twice = not several and any(same_place(action, wrote) for wrote in turn.wrote)
@@ -264,9 +303,7 @@ class Worker(Tidier):
             return
         if self._tell_no_effect():
             return
-        if self._is_too_long() or self._start_over:
-            self.conversation = self._shorter()
-            self._briefing.restart(self._picture_to_keep())
+        self._make_short()
         if self._start_over:
             self._briefing.note(self._start_over)
             self._start_over = ""
@@ -290,11 +327,22 @@ class Worker(Tidier):
             self._nudged = True
             self._briefing.note(self._decide)
         self._nudge_at, self._rest_until, self._waits_for_last = None, 0.0, False
+        if self.task is not None and (plan := self.task.plan) is not None:
+            if plan.revision != self.task.rev:
+                self.task = replace(self.task, plan=None)
+                self._checkpoint = False
+                self._briefing.note(
+                    "The request changed. Make a new plan and verify its outcomes afresh. "
+                    "Do not repeat irreversible actions."
+                )
+            else:
+                self._briefing.note(plan.summary())
         self._note_what_is_unseen()
+        self._tell_mode()
         parts = self._briefing.compose(
             self._transcript, task.utterances, self.frames, self._trail, self._read_already()
         )
-        self.conversation = self.conversation.add("user", *parts)
+        self.conversation = self.conversation.add("user", *self._as_shown(parts), *self._sharp_parts())
         self._gate.told()
         queued = tuple(action for action, _ in self._gate.queue)
         read = tuple(u for u in task.utterances if self._briefing.knows(u))
@@ -321,7 +369,9 @@ class Worker(Tidier):
                     for line in whole:
                         if current.ended:
                             break
-                        await self._hear_if_again(line, current)
+                        step = self._spelled_or_raw(line, current)
+                        await self._hear_if_again(step, current)
+                        await self._weigh_intent(step, current)
                         if turn == self._turns:
                             self._read(line, current, publish)
                         if turn != self._turns:
@@ -447,6 +497,7 @@ class Worker(Tidier):
         """The model says that it is finished. That still has to be checked."""
         if self.task is None:
             return
+        self._checkpoint = self.task.plan is not None and self.task.plan.current is not None
         # Words that came while the model was writing are not done yet. It reads them next.
         if self._briefing.has_new_text(self._transcript, self.task.utterances):
             self._was_done = reply  # unless they turn out to be for someone else
@@ -534,10 +585,13 @@ class Worker(Tidier):
     # ---- what the model answers --------------------------------------------------------------
 
     def _read(self, raw: str, turn: Turn, publish: Publish) -> None:
+        if self._reads_mode(raw, turn):
+            return
         try:
-            line = parse_line(raw)
+            line = parse_line(self._spelled(raw, turn))
         except BadLine as bad:
             self._drop(turn, bad.reason)
+            self._dropped_shapes = (*self._dropped_shapes, shape_of(raw))
             turn.lost = turn.lost or was_step(raw)
             return
         turn.lines.append(raw)
@@ -547,6 +601,30 @@ class Worker(Tidier):
             self._propose(line.action, turn, publish)
             return
         self._say_or_end(line, turn, publish)
+
+    def _spelled(self, raw: str, turn: Turn) -> str:
+        """The line with the place and name of each control that it gives by reference, as they are now."""
+        raw = mended(raw, self._clicked_last())
+        whole, turn.placed = spelled(raw, self._briefing.references, self.frames, turn.frame)
+        return whole
+
+    def _clicked_last(self) -> m.Target | None:
+        """The control of the newest click of this request, for a text that names no field."""
+        clicks = [s.action.target for s in self._mine() if s.action.kind == "click" and s.action.target]
+        return clicks[-1] if clicks else None
+
+    def _spelled_or_raw(self, raw: str, turn: Turn) -> str:
+        """The same for a first look at a line. What is wrong with it is found when it is read."""
+        try:
+            return self._spelled(raw, turn)
+        except BadLine:
+            return raw
+
+    def _keep_picture(self, action: m.Action, turn: Turn) -> None:
+        """A waiting step, written again because its control moved, needs the picture of the new place."""
+        if turn.placed is not None:
+            seen = turn.placed
+            self._gate.queue = [(a, seen if a is action else frame) for a, frame in self._gate.queue]
 
     def _say_or_end(self, line: Line, turn: Turn, publish: Publish) -> None:
         text = line.text or ""
@@ -559,6 +637,31 @@ class Worker(Tidier):
             return
         if self.task is None:
             turn.ended = line.verb
+            return
+        if line.verb == "plan":
+            try:
+                candidate = TaskPlan.parse(
+                    text, self.task.rev, self.frames.latest.number if self.frames.latest else None
+                )
+                old = self.task.plan
+                if old is not None and old.revision == self.task.rev:
+                    candidate = old.revised(candidate)
+                self.task = replace(self.task, plan=candidate)
+                self._briefing.note(candidate.summary())
+                turn.noted += 1
+            except ValueError as error:
+                self._briefing.note(str(error))
+                turn.blocked += 1
+            return
+        if line.verb == "checkpoint":
+            if self.task.plan is None or self.task.plan.current is None:
+                self._briefing.note(
+                    "No current objective. Continue with the request or use done for the final check."
+                )
+                turn.noted += 1
+                return
+            turn.ended = "done"
+            turn.reply = ""
             return
         if line.verb == "say":
             turn.shown += 1
@@ -671,10 +774,13 @@ class Worker(Tidier):
         """Sends an action, keeps it for later, or blocks it."""
         if self.task is None:
             return
-        objection = self._gate.objection(action, turn.frame, self._refused_verbs())
-        frame, waits = turn.frame or NO_PICTURE, (self._blind, self._rest_until)
+        seen = turn.placed or turn.frame
+        objection = self._gate.objection(action, seen, self._refused_verbs())
+        frame, waits = seen or NO_PICTURE, (self._blind, self._rest_until)
         if objection is not None:
             self._block(action, *objection)
+        elif self._keep_to_mode(action, frame, publish):
+            pass  # the request is not one to be carried out, and the model was told so
         elif self._hold_doubtful(action):
             turn.held += 1
         elif self._overtaken(action):
@@ -708,7 +814,8 @@ class Worker(Tidier):
                 turn.wrote = (*turn.wrote, action)
                 self._told_no = False
             held = not action.draws and self._older_runs()
-            if held or self._gate.queue or self._must_hear_all(action, frame):
+            # It is asked first, because it notes which words the model knew when it wrote the step.
+            if self._must_hear_all(action, frame) or held or self._gate.queue:
                 self._gate.queue.append((action, frame))
             else:
                 self._send(action, frame, publish)
@@ -729,13 +836,13 @@ class Worker(Tidier):
             return
         if self._turn is not None and self._turn.reread:
             return  # the model is reading newer words, and may drop them
-        if self._briefing.has_new_text(self._transcript, self.task.utterances):
-            if not self._speaking:
-                self._drop_queue()
-            return
+        unread = self._briefing.has_new_text(self._transcript, self.task.utterances)
+        unread = unread and not self._only_waited()
+        if unread and not self._speaking:
+            self._drop_unsure()
         if self._older_runs():
             return
-        while self._gate.queue and not self._must_hear_all(*self._gate.queue[0]):
+        while self._gate.queue and not self._stays(*self._gate.queue[0], unread):
             action, frame = self._gate.take()
             objection = self._gate.objection(action, frame, self._refused_verbs())
             if objection is not None:
@@ -747,12 +854,18 @@ class Worker(Tidier):
             else:
                 self._send(action, frame, self.runtime.publish)
 
+    def _only_waited(self) -> bool:
+        """Whether new words do not hold the first step that waits. :class:`.halting.Halter` knows."""
+        return False
+
     def _send(self, action: m.Action, frame: Frame, publish: Publish) -> None:
         if self.task is None:
             return
         if not self._way_out.allows(action):
             self._briefing.note(f"not sent, because the person has to say more: {describe(action)}.")
             return
+        if self._off_intent(action, frame, publish):
+            return  # it is not what the person asked for, as far as their words tell. They are asked
         still_asks = action.draws and self.task.state == "asking"  # a drawing does not answer the question
         if not self.task.announced or not (still_asks or self.task.state == "working"):
             self._question = ""  # it went on without an answer

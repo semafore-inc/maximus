@@ -27,6 +27,8 @@ import MaximusUpdate
     var canConnect: Bool { model.canConnect }
     var takesToken: Bool { model.canConnect }
     var account: Account? { model.account }
+    var local: (any LocalServing)? { model.local }
+    func use(_ draft: ModelDraft) -> String? { model.use(draft) }
     var connection: LinkState? {
         guard model.usesServer else { return nil }
         // Nothing is tried any more, whatever the Keychain gave.
@@ -38,6 +40,14 @@ import MaximusUpdate
             return .refused("Your Keychain did not give Maximus the token of this server. Open Maximus again and allow it, or enter the token again.")
         }
         return model.session.linkState
+    }
+    var passedOn: PassedOn {
+        guard model.usesServer else { return .notSaid }
+        return switch model.session.onward {
+        case .notSaid: .notSaid
+        case .nowhere: .nowhere
+        case .service(let name): .service(name)
+        }
     }
     /// Never by changing the settings alone: the model checks the address, keeps the token and makes a new connection.
     func useServer(_ destination: Destination, token: String) -> String? {

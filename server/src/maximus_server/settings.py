@@ -20,6 +20,13 @@ class BadSettings(ValueError):
     """A setting is missing or wrong."""
 
 
+#: What ``MAXIMUS_SPEECH_SECOND`` can be: the first recogniser again, or a program like one of these servers.
+SECOND_KINDS = ("same", "llama", "nemo")
+#: semafore waits 5 s for the last text, and the first recogniser needs some of that.
+MIN_PATIENCE_MS, MAX_PATIENCE_MS = 100, 3000
+MOST_WORDS, LONGEST_WORD = 50, 60
+
+
 #: Shorter ones can be guessed. ``openssl rand -hex 32`` gives 64 characters.
 TOKEN_CHARS = 24
 #: Of one server, and of one address, unless the operator says otherwise. A single GPU answers far fewer
@@ -204,11 +211,22 @@ class Settings:
     read_ahead: bool = False
     watch_minutes: int = 30  #: How long a request may wait for something on the screen. 0: not at all.
     hosted: Hosted | None = None  #: Set if the model runs at a service.
+    ask_about_intent: bool = False  #: Whether the checking model judges steps that ``intent.py`` flags.
+    review_thinking: str = "low"  #: How much a hosted model thinks in a review, see ``thin/review.py``.
+    #: How much a hosted model thinks about a step that is not plain, see ``thin/effort.py``. ``none``: never.
+    step_thinking: str = "low"
+    thin: bool = True  #: Whether sessions use the loop in ``thin/``, and not the old one.
+    #: Whether a device hears the host of a model that is not at a service: ``MAXIMUS_TELL_MODEL_HOST``.
+    tell_model_host: bool = False
 
     @property
     def pictures_go_to(self) -> str | None:
-        """The host name of the service that gets the pictures. ``None`` without a hosted model."""
-        return self.hosted.host_of(self.model_url) if self.hosted is not None else None
+        """The host that gets the pictures, if a device has to hear of it: a service, or one that was asked
+        for with ``MAXIMUS_TELL_MODEL_HOST`` and is not this computer."""
+        if self.hosted is not None:
+            return self.hosted.host_of(self.model_url)
+        host = urlsplit(self.model_url).hostname or ""
+        return host if self.tell_model_host and host and not is_only_here(host) else None
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Settings:
@@ -242,10 +260,16 @@ class Settings:
                 )
         if check_url and not check:
             raise BadSettings("MAXIMUS_CHECK_MODEL_URL needs MAXIMUS_CHECK_MODEL")
-        read_ahead = _yes_or_no(env, "MAXIMUS_READ_AHEAD")
+        read_ahead = yes_or_no(env, "MAXIMUS_READ_AHEAD")
         minutes = get("MAXIMUS_WATCH_MINUTES") or "30"
         if not (minutes.isascii() and minutes.isdigit() and int(minutes[:5]) <= MOST_MINUTES):
             raise BadSettings(f"MAXIMUS_WATCH_MINUTES must be a whole number from 0 to {MOST_MINUTES}")
+        reviews = (get("MAXIMUS_REVIEW_THINKING") or cls.review_thinking).lower()
+        if reviews not in THINKING:
+            raise BadSettings(f"MAXIMUS_REVIEW_THINKING must be one of: {', '.join(THINKING)}")
+        steps = (get("MAXIMUS_STEP_THINKING") or cls.step_thinking).lower()
+        if steps not in THINKING:
+            raise BadSettings(f"MAXIMUS_STEP_THINKING must be one of: {', '.join(THINKING)}")
         return cls(
             model,
             url,
@@ -258,10 +282,23 @@ class Settings:
             read_ahead,
             int(minutes),
             hosted,
+            yes_or_no(env, "MAXIMUS_ASK_ABOUT_INTENT"),
+            reviews,
+            steps,
+            _is_thin(env),
+            yes_or_no(env, "MAXIMUS_TELL_MODEL_HOST"),
         )
 
 
-def _yes_or_no(env: Mapping[str, str], name: str) -> bool:
+def _is_thin(env: Mapping[str, str]) -> bool:
+    """The thin loop does the work, unless ``MAXIMUS_LOOP=old`` asks for the one before it."""
+    loop = env.get("MAXIMUS_LOOP", "").strip().lower()
+    if loop not in ("", "thin", "old"):
+        raise BadSettings("MAXIMUS_LOOP can only be thin or old")
+    return loop != "old"
+
+
+def yes_or_no(env: Mapping[str, str], name: str) -> bool:
     """Something that is off unless it is set to yes."""
     text = env.get(name, "").strip().lower() or "no"
     if text not in ("yes", "no"):
@@ -279,6 +316,57 @@ def _file(text: str | None) -> Path | None:
 
 
 @dataclass(frozen=True)
+class SecondHearing:
+    """A model on this computer that hears each utterance once more, as a whole, when it has ended."""
+
+    kind: str  #: One of :data:`SECOND_KINDS`.
+    program: Path | None = None  #: That the server starts. "same" asks the first recogniser again.
+    patience: float = 0.9  #: How many seconds later than the first text the second one may come.
+    words: tuple[str, ...] = ()  #: That the person often says, such as the names of apps.
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str]) -> SecondHearing | None:
+        """Reads ``MAXIMUS_SPEECH_SECOND*`` and ``MAXIMUS_SPEECH_WORDS_FILE``."""
+        kind, program, patience, words = (
+            env.get(f"MAXIMUS_SPEECH_{name}", "").strip()
+            for name in ("SECOND", "SECOND_PROGRAM", "SECOND_MS", "WORDS_FILE")
+        )
+        if not kind:
+            if program or patience or words:
+                raise BadSettings(
+                    "MAXIMUS_SPEECH_SECOND_ settings and MAXIMUS_SPEECH_WORDS_FILE need MAXIMUS_SPEECH_SECOND"
+                )
+            return None
+        if kind not in SECOND_KINDS:
+            raise BadSettings(f"MAXIMUS_SPEECH_SECOND can only be one of: {', '.join(SECOND_KINDS)}")
+        if (kind == "same") == bool(program):
+            raise BadSettings("MAXIMUS_SPEECH_SECOND_PROGRAM is for llama and nemo, and they need it")
+        if patience and not (patience.isdecimal() and MIN_PATIENCE_MS <= int(patience) <= MAX_PATIENCE_MS):
+            raise BadSettings(
+                f"MAXIMUS_SPEECH_SECOND_MS must be from {MIN_PATIENCE_MS} to {MAX_PATIENCE_MS} milliseconds"
+            )
+        seconds = int(patience) / 1000 if patience else cls.patience
+        started = _speech_program(program, "MAXIMUS_SPEECH_SECOND_PROGRAM")
+        return cls(kind, started, seconds, _likely_words(words))
+
+
+def _likely_words(name: str) -> tuple[str, ...]:
+    """One in each line. A long list makes a model hear these words where nobody said them."""
+    if not name:
+        return ()
+    try:
+        lines = [line.strip() for line in Path(name).read_text(encoding="utf-8").splitlines()]
+    except (OSError, ValueError) as error:
+        raise BadSettings(f"MAXIMUS_SPEECH_WORDS_FILE cannot be read: {type(error).__name__}") from None
+    words = tuple(line for line in lines if line and not line.startswith("#"))
+    if len(words) > MOST_WORDS or any(len(word) > LONGEST_WORD or not word.isprintable() for word in words):
+        raise BadSettings(
+            f"MAXIMUS_SPEECH_WORDS_FILE can have {MOST_WORDS} lines of {LONGEST_WORD} characters at most"
+        )
+    return words
+
+
+@dataclass(frozen=True)
 class SpeechSettings:
     """Where the speech recogniser is that the operator runs."""
 
@@ -289,6 +377,7 @@ class SpeechSettings:
     file: Path | None = None  #: Of the speech model. It names the provider instead.
     program: Path | None = None  #: On this computer. The server starts it, and gives it an address and a key.
     beside: Beside | None = field(default=None, repr=False)  #: That program, once the server has started it.
+    second: SecondHearing | None = None  #: Hears each utterance once more.
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> SpeechSettings | None:
@@ -300,24 +389,24 @@ class SpeechSettings:
         file = _file(named)
         if file and provider:
             raise BadSettings("set MAXIMUS_SPEECH_PROVIDER or MAXIMUS_SPEECH_FILE, not both")
-        program = _speech_program(env.get("MAXIMUS_SPEECH_PROGRAM", "").strip())
+        program = _speech_program(env.get("MAXIMUS_SPEECH_PROGRAM", "").strip(), "MAXIMUS_SPEECH_PROGRAM")
+        second = SecondHearing.from_env(env)
         if program is not None:
             if url or key:
                 raise BadSettings(
                     "MAXIMUS_SPEECH_PROGRAM needs no MAXIMUS_SPEECH_URL and no MAXIMUS_SPEECH_KEY"
                 )
-            return cls(
-                "", model or (file.stem if file else None), None, provider or cls.provider, file, program
-            )
+            name = model or (file.stem if file else None)
+            return cls("", name, None, provider or cls.provider, file, program, second=second)
         if url is None:
-            if model or key or provider or file:
+            if model or key or provider or file or second:
                 raise BadSettings("the other MAXIMUS_SPEECH_ settings need MAXIMUS_SPEECH_URL")
             return None
         _check_speech_address(url)
         if key is not None and not (key.isascii() and key.isprintable()):
             raise BadSettings("MAXIMUS_SPEECH_KEY has characters that no key has")
         name = model or (file.stem if file else None)
-        return cls(url, name, key, provider or cls.provider, file)
+        return cls(url, name, key, provider or cls.provider, file, second=second)
 
     @property
     def is_open_to_others(self) -> bool:
@@ -336,12 +425,12 @@ def is_only_here(host: str) -> bool:
         return False  # a name can stand for any address
 
 
-def _speech_program(name: str) -> Path | None:
+def _speech_program(name: str, setting: str) -> Path | None:
     if not name:
         return None
     path = Path(name)
     if not (path.is_absolute() and path.is_file() and os.access(path, os.X_OK)):
-        raise BadSettings("MAXIMUS_SPEECH_PROGRAM must be the full path of a program that can be started")
+        raise BadSettings(f"{setting} must be the full path of a program that can be started")
     return path
 
 

@@ -8,9 +8,13 @@ from .asking import adds_nothing
 from .controls import Controls
 from .conversation import Part, Picture
 from .hearing import Transcript, Utterance
-from .prompt import quoted
+from .prompt import MODES, quoted
+from .references import NONE, References
 from .rules import plain
 from .seeing import Frame, Frames, PointerTrail, what_was_meant
+
+#: How a line begins that tells the model the mode of the request.
+MODE = "mode of the request: "
 
 
 @dataclass(frozen=True)
@@ -32,15 +36,31 @@ class Briefing:
 
     def _reset(self) -> None:
         self._told: dict[str, tuple[str, bool]] = {}
+        self._judged: dict[str, tuple[str, str, bool]] = {}  # see _knows_all
         self._notes: list[Part] = []
         self._pictures: set[int] = set()
         self._latest: Frame | None = None
         self._shown_as: int | None = None  # its number in the conversation
         self._named: frozenset[int] = frozenset()  # pictures whose controls the model was told
+        self._references = NONE
+
+    @property
+    def references(self) -> References:
+        """The short names of the controls that the model was told."""
+        return self._references
 
     def note(self, text: str) -> None:
         """Adds a line to the next message."""
         self._notes = [*(note for note in self._notes if note != text), text]
+
+    def mode(self, mode: str) -> None:
+        """Says in the next message how the request is to be answered: ``do``, ``show``, ``help``, ``watch``.
+
+        Any other text is said as it is. A line about the mode that the model was not told yet is replaced.
+        """
+        line = MODE + MODES.get(mode, mode)
+        older = (note for note in self._notes if not (isinstance(note, str) and note.startswith(MODE)))
+        self._notes = [*older, line]
 
     def show(self, frame: Frame) -> None:
         """Adds a picture to the next message."""
@@ -51,7 +71,10 @@ class Briefing:
         return Mark(frozenset(self._pictures), self._latest, self._shown_as, self._named, tuple(self._notes))
 
     def back_to(self, mark: Mark) -> None:
-        """The model forgets the pictures that it was shown since. Notes from before are told again."""
+        """The model forgets the pictures that it was shown since. Notes from before are told again.
+
+        The references go on: a control that is still there keeps its own, and no other one gets it.
+        """
         self._pictures, self._latest = set(mark.pictures), mark.latest
         self._shown_as, self._named = mark.shown_as, mark.named
         self._notes = [*mark.notes, *self._notes]
@@ -71,8 +94,21 @@ class Briefing:
 
     def was_told_all(self, transcript: Transcript, utterances: tuple[str, ...]) -> bool:
         """Whether nothing was said that the model does not know, but for an "um" or a cough."""
-        said = ((self._told.get(u.id, ("", False))[0], u.text) for u in _heard(transcript, utterances))
-        return all(known == text or adds_nothing(known, text, final=False) for known, text in said)
+        return all(map(self._knows_all, _heard(transcript, utterances)))
+
+    def _knows_all(self, said: Utterance) -> bool:
+        """The same for one sentence, whose last answer is kept for as long as its words are.
+
+        Every step that waits asks this after every word, and to compare thousands of words takes long.
+        """
+        known = self._told.get(said.id, ("", False))[0]
+        if known == said.text:
+            return True
+        judged = self._judged.get(said.id)
+        if judged is None or judged[:2] != (known, said.text):
+            judged = (known, said.text, adds_nothing(known, said.text, final=False))
+            self._judged = {**self._judged, said.id: judged}
+        return judged[2]
 
     def unread(self, transcript: Transcript, utterances: tuple[str, ...]) -> str:
         """The words that the model has not been told, with two before them: "do" may be known, "not" new."""
@@ -89,6 +125,10 @@ class Briefing:
         """Whether the model was told any of this utterance."""
         return utterance in self._told
 
+    def told(self, utterances: tuple[str, ...]) -> dict[str, str]:
+        """The words of these utterances that the model was told."""
+        return {name: self._told[name][0] for name in utterances if name in self._told}
+
     def know_finished(self, utterance: str) -> None:
         """Takes the end of a sentence as told, when it adds nothing the model needs."""
         if utterance in self._told:
@@ -102,13 +142,21 @@ class Briefing:
     def forget_utterance(self, utterance: str) -> None:
         """It was for somebody else. If it turns out to be for us, the model has to read all of it again."""
         self._told = {name: told for name, told in self._told.items() if name != utterance}
+        self._judged = {name: judged for name, judged in self._judged.items() if name != utterance}
 
     def forget_notes(self) -> None:
         """Drops the lines for the next message."""
         self._notes = []
 
     def restart(self, picture: Frame | None) -> None:
-        """A new, shorter conversation holds only this picture."""
+        """A new, shorter conversation holds only this picture. ``None``: the same one, without pictures.
+
+        The references begin again only with a new conversation, and never while a request goes on.
+        """
+        if picture is None:
+            self._references = self._references.without_pictures()
+        elif not self._told:
+            self._references = NONE
         self._pictures = set() if picture is None else {picture.number}
         self._latest = picture
         self._shown_as = None if picture is None else picture.number
@@ -116,7 +164,7 @@ class Briefing:
 
     def forget_words(self) -> None:
         """The request is over. What was said for it is in the conversation, and not needed here."""
-        self._told = {}
+        self._told, self._judged = {}, {}
 
     def forget(self) -> None:
         """Forgets everything."""
@@ -141,7 +189,7 @@ class Briefing:
             parts = [*self._show(read), *self._name(frames, frames.latest, read.number)]
         parts += self._notes
         self._notes = []
-        self._told = {name: told for name, told in self._told.items() if name in utterances}
+        self._told, self._judged = {k: v for k, v in self._told.items() if k in utterances}, {}
         for utterance in _heard(transcript, utterances):
             parts += self._words(utterance, frames, trail)
             self._told = {**self._told, utterance.id: (utterance.text, utterance.final)}
@@ -160,10 +208,17 @@ class Briefing:
     def _name(self, frames: Frames, frame: Frame | None, shown_as: int | None) -> list[Part]:
         """The controls of a picture that the model was shown, unless it knows them."""
         known = frames.names(frame.number) if frame is not None else None
-        if known is None or shown_as is None or shown_as not in self._pictures - self._named:
+        if frame is None or known is None or shown_as is None or shown_as not in self._pictures - self._named:
             return []
         self._named = self._named | {shown_as}
-        return [Controls(shown_as, known)]
+        self._references, items = self._references.tell(frame.display, known, frame=frame.number)
+        return [Controls(shown_as, items)]
+
+    def _nearest(self, frames: Frames, frame: Frame | None, x: int, y: int) -> str:
+        """The controls next to a place, by reference. A list gives few places itself."""
+        controls = frames.names(frame.number) if frame is not None else None
+        near = self._references.nearest(frame.display, controls, x, y) if frame and controls else ()
+        return f", nearest are {' '.join(near)}" if near else ""
 
     def _words(self, said: Utterance, frames: Frames, trail: PointerTrail) -> list[Part]:
         told, was_final = self._told.get(said.id, ("", False))
@@ -189,9 +244,10 @@ class Briefing:
             frame = frames.get(meant.frame)
             if frame is not None:
                 parts += [*self._show(frame), *self._name(frames, frame, frame.number)]
+            near = self._nearest(frames, frame, meant.x, meant.y)
             parts.append(
                 f'"{meant.word}" was said while the person pointed at {meant.x} {meant.y} '
-                f"in picture {meant.frame}"
+                f"in picture {meant.frame}{near}"
             )
         whole = said.final and before and grew and not said.typed
         # Its last piece alone could be taken for a request of its own.

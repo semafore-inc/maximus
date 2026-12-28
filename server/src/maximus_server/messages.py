@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import math
 import re
@@ -12,6 +13,7 @@ from itertools import count
 from typing import Any, Literal
 
 from .controls import Control as Named
+from .device_facts import Reading, parse_reading
 
 VERSION = 1
 
@@ -20,6 +22,8 @@ ACTION = "maximus.action"
 SAY = "maximus.say"
 READY = "maximus.ready"
 SEEN = "maximus.seen"
+LOOK = "maximus.look"
+SPEED = "maximus.speed"
 VOICE = "maximus.voice"
 
 RESULT_TRACK = "maximus.result"
@@ -29,6 +33,7 @@ POINTER_TRACK = "maximus.pointer"
 SCREEN_INFO_TRACK = "maximus.screen"
 VIEW_TRACK = "maximus.view"
 NAMES_TRACK = "maximus.names"
+DETAIL_TRACK = "maximus.detail"
 WORDS_TRACK = "maximus.words"
 HELLO_TRACK = "maximus.hello"
 INSTRUCTIONS_TRACK = "maximus.instructions"
@@ -41,7 +46,7 @@ INPUT_KINDS = frozenset({"click", "double_click", "right_click", "drag", "scroll
 STATUSES = frozenset({"done", "denied", "refused", "stale", "cancelled", "failed", "unknown"})
 #: How the device finds out that another control is there. Any other word is left out, for the log.
 CHECKS = frozenset({"kind", "name", "beside", "no_text", "question"})
-CONTROLS = frozenset({"stop", "takeover", "resume", "clear_memory", "asked"})
+CONTROLS = frozenset({"stop", "takeover", "resume", "clear_memory", "asked", "local"})
 
 #: What the device sends pictures for.
 LIVE, REQUEST, OFF = "live", "request", "off"
@@ -51,9 +56,19 @@ MAX_TYPED_CHARS = 8000
 MAX_INSTRUCTIONS_CHARS = 2000
 MAX_WORDS = 2000  #: How many times of words one utterance may bring.
 MAX_ID_CHARS = 128
+MAX_KEYS, MAX_KEY_CHARS = 6, 20  #: A key combination that a device pressed by itself.
+MAX_SCROLL = 1000  #: Thousandths of the display.
 MAX_REAL_NAME = 200  #: The contract says 80 characters. A longer one is left out.
 MAX_NAMED, MAX_LABEL_CHARS, MAX_NAMES_BYTES = 200, 80, 15_000
 _ROLE = re.compile(r"(?=.{1,40}\Z)[a-z]+(?: [a-z]+)*")
+
+
+#: A sharp view of a part of the screen: the most bytes of the picture, the most parts it comes in, and the
+#: most characters of one part. The runtime takes 16 KiB in one message.
+MAX_DETAIL_BYTES, MAX_DETAIL_PARTS, MAX_DETAIL_PART_CHARS = 96 * 1024, 16, 12_000
+#: The largest part of a display that a view may show, each way, in thousandths.
+MAX_DETAIL_SIDE = 500
+MAX_LOOK_CHARS = 64
 
 
 class BadMessage(ValueError):
@@ -134,19 +149,38 @@ class Result:
     #: Whether it sends, pays, publishes, deletes for good, runs a program or grants access. The core judges
     #: that by the real control. ``None`` if the device does not say.
     serious: bool | None = None
+    read: Reading | None = None  #: What the device read right before and after it, if it says so.
+
+
+@dataclass(frozen=True)
+class Local:
+    """A simple request that the device carried out by itself, without asking the server.
+
+    ``text`` is what the person said or typed. ``kind`` is ``scroll`` with ``dx`` and ``dy``, or ``key`` with
+    ``keys``. ``ran`` is false if nobody knows whether the step ran. Its words then follow as a request.
+    """
+
+    text: str
+    kind: str
+    ran: bool
+    dx: float = 0.0
+    dy: float = 0.0
+    keys: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
 class Control:
     """Stop, takeover, resume, clear_memory, or asked: a request was opened and has the number ``ask``.
 
-    ``source`` says by what: ``speech`` or ``resume``. An older device does not tell.
+    ``source`` says by what: ``speech`` or ``resume``. An older device does not tell. ``local`` comes with the
+    event of that name.
     """
 
     epoch: int
     event: str
     ask: int | None = None
     source: str | None = None
+    local: Local | None = None
 
 
 @dataclass(frozen=True)
@@ -176,6 +210,31 @@ class ScreenInfo:
     epoch: int
     frame: int
     display: int
+
+
+@dataclass(frozen=True)
+class DetailAbout:
+    """What a sharp view shows: a part of a display, in thousandths of it, as it was at picture ``frame``."""
+
+    frame: int
+    display: int
+    x: int
+    y: int
+    w: int
+    h: int
+    look: str | None = None  #: The name of the question that it answers, if the server asked.
+
+
+@dataclass(frozen=True)
+class DetailPart:
+    """One part of a sharp view. The first one says what the view shows."""
+
+    epoch: int
+    detail: int
+    part: int
+    of: int
+    data: bytes = field(repr=False)
+    about: DetailAbout | None = None
 
 
 @dataclass(frozen=True)
@@ -222,6 +281,7 @@ class Hello:
     epoch: int
     resume: str | None
     waiting: tuple[str, ...]
+    untargeted_type: bool = False  #: Whether the device takes a text that names no field.
 
 
 @dataclass(frozen=True)
@@ -258,11 +318,23 @@ class Ids:
 
 
 def task_message(
-    epoch: int, task: str, rev: int, state: TaskState, title: str, ask: int | None = None
+    epoch: int,
+    task: str,
+    rev: int,
+    state: TaskState,
+    title: str,
+    ask: int | None = None,
+    *,
+    mode: str | None = None,
 ) -> dict[str, Any]:
-    """``maximus.task``. ``ask`` is the newest numbered request that was heard to its end."""
+    """``maximus.task``. ``ask`` is the newest numbered request that was heard to its end.
+
+    ``mode`` is ``show``, ``help`` or ``watch`` for a request in which nothing is done for the person. It is
+    left out for one that is carried out.
+    """
     message = {"v": VERSION, "epoch": epoch, "task": task, "rev": rev, "state": state, "title": title}
-    return message if ask is None else {**message, "ask": ask}
+    message = message if ask is None else {**message, "ask": ask}
+    return message if mode is None else {**message, "mode": mode}
 
 
 def action_message(
@@ -304,24 +376,48 @@ def say_message(epoch: int, task: str, reply: Reply) -> dict[str, Any]:
 
 
 def ready_message(
-    epoch: int, resume: str, resumed: bool, *, voice: bool, rate: int, hosted: str | None = None
+    epoch: int,
+    resume: str,
+    resumed: bool,
+    *,
+    voice: bool,
+    rate: int,
+    hosted: str | None = None,
+    runtime: dict[str, Any] | None = None,
+    revisions: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """``maximus.ready``. ``voice`` says whether the server turns the microphone into words.
 
     ``live`` promises the rules of the live view, and ``rate`` is the most pictures a second to send there.
     ``names`` asks for the names of the controls in a picture. ``words`` says that the device may turn speech
     into words itself, and that ``cut`` is known. ``field_unknown`` says that the server knows it in a result:
-    the core sends it to no other. ``hosted`` names the service that gets the pictures.
+    the core sends it to no other. ``local`` says that the server knows the control of that name, so the
+    device may carry out a simple request by itself. ``hosted`` names the service that gets the pictures.
+    ``runtime`` says which semafore runs and what it lets through, for whoever looks into a slow session.
+    ``revisions`` says which server, models and speech recogniser run, see :mod:`~maximus_server.revisions`.
     """
     known = {"v": VERSION, "epoch": epoch, "resume": resume, "resumed": resumed, "voice": voice}
-    knows = {"words": True, "field_unknown": True}
+    knows = {"words": True, "field_unknown": True, "local": True}
     ready = {**known, "live": True, "rate": rate, "names": True, **knows}
+    ready = {**ready, "detail": {"bytes": MAX_DETAIL_BYTES}}
+    ready = ready if runtime is None else {**ready, "runtime": runtime}
+    ready = ready if revisions is None else {**ready, "revisions": revisions}
     return ready if hosted is None else {**ready, "hosted": hosted}
 
 
 def voice_message(epoch: int, voice: bool) -> dict[str, Any]:
     """``maximus.voice``: what ``voice`` in ``maximus.ready`` said is no longer so."""
     return {"v": VERSION, "epoch": epoch, "voice": voice}
+
+
+def look_message(epoch: int, look: str, display: int, x: int, y: int, w: int, h: int) -> dict[str, Any]:
+    """``maximus.look``: asks for a sharp view of a part of a display, in thousandths of it."""
+    return {"v": VERSION, "epoch": epoch, "look": look, "display": display, "x": x, "y": y, "w": w, "h": h}
+
+
+def speed_message(epoch: int, pictures: int, picture_age_ms: int) -> dict[str, Any]:
+    """``maximus.speed``: numbers for the person to look at. Nothing happens because of them."""
+    return {"v": VERSION, "epoch": epoch, "pictures": pictures, "picture_age_ms": picture_age_ms}
 
 
 def seen_message(epoch: int, frame: int) -> dict[str, Any]:
@@ -404,6 +500,7 @@ def parse_result(value: Any) -> Result:
         unknown,
         check=check,
         serious=serious,
+        read=parse_reading(body.get("now")),
     )
 
 
@@ -421,10 +518,51 @@ def parse_control(value: Any) -> Control:
     """``maximus.control``."""
     body, epoch = _envelope(value)
     event = _one_of(body, "event", CONTROLS)
+    if event == "local":
+        return Control(epoch, event, local=_local(body))
     if event != "asked":
         return Control(epoch, event)
     source = body.get("from")
     return Control(epoch, event, _whole(body, "ask"), source if source in ("speech", "resume") else None)
+
+
+def _local(body: Mapping[str, Any]) -> Local:
+    """Only a scroll or a key, which is all that a device does by itself."""
+    text, action = _text(body), body.get("action")
+    if not text or not isinstance(action, Mapping):
+        raise BadMessage("text or action is missing")
+    ran = _one_of(body, "status", frozenset({"done", "unknown"})) == "done"
+    if _one_of(action, "kind", frozenset({"scroll", "key"})) == "scroll":
+        dx, dy = (_distance(action, name) for name in ("dx", "dy"))
+        return Local(text, "scroll", ran, dx, dy)
+    keys = _list(action, "keys", MAX_KEYS)
+    if not keys or not all(isinstance(key, str) and 0 < len(key) <= MAX_KEY_CHARS for key in keys):
+        raise BadMessage("keys is not a list of key names")
+    return Local(text, "key", ran, keys=tuple(keys))
+
+
+def _distance(action: Mapping[str, Any], name: str) -> float:
+    found = action.get(name, 0)
+    if isinstance(found, bool) or not isinstance(found, int | float) or not abs(found) <= MAX_SCROLL:
+        raise BadMessage(f"{name} is not a distance")
+    return float(found)
+
+
+def what_was_done(local: Local) -> str:
+    """One line for the model. The person's words are quoted, so that they cannot look like another line."""
+    if local.kind == "key":
+        did = f"pressed {'+'.join(local.keys)}"
+    else:
+        sideways = abs(local.dx) > abs(local.dy)
+        way = ("right" if local.dx > 0 else "left") if sideways else ("down" if local.dy > 0 else "up")
+        did = f"scrolled {way}"
+    asked = f"The person asked {json.dumps(local.text, ensure_ascii=False)}"
+    if local.ran:
+        return f"{asked} and the computer {did} by itself, without you. Nothing more is needed for that."
+    return (
+        f"{asked}. The computer tried it by itself and may already have {did}. "
+        "Look at the screen before you do it again."
+    )
 
 
 def parse_typed(value: Any) -> Typed:
@@ -458,6 +596,45 @@ def parse_screen(value: Any) -> ScreenInfo:
     """``maximus.screen``."""
     body, epoch = _envelope(value)
     return ScreenInfo(epoch, _whole(body, "frame"), _whole(body, "display"))
+
+
+def parse_detail(value: Any) -> DetailPart:
+    """``maximus.detail``: one part of a sharp view of a part of the screen."""
+    body, epoch = _envelope(value)
+    of = _whole(body, "of", 1, MAX_DETAIL_PARTS)
+    part = _whole(body, "part", 0, of - 1)
+    return DetailPart(
+        epoch,
+        _whole(body, "detail"),
+        part,
+        of,
+        _detail_data(body.get("data")),
+        _about(body) if part == 0 else None,
+    )
+
+
+def _detail_data(text: Any) -> bytes:
+    if not isinstance(text, str) or not 0 < len(text) <= MAX_DETAIL_PART_CHARS:
+        raise BadMessage("data is not a part of a picture")
+    try:
+        return base64.b64decode(text, validate=True)
+    except ValueError as error:
+        raise BadMessage("data is not base64") from error
+
+
+def _about(body: Mapping[str, Any]) -> DetailAbout:
+    look = body.get("look")
+    if look is not None and (not isinstance(look, str) or not 0 < len(look) <= MAX_LOOK_CHARS):
+        raise BadMessage("look is not a name")
+    return DetailAbout(
+        _whole(body, "frame"),
+        _whole(body, "display", 1),
+        _whole(body, "x", 0, 1000),
+        _whole(body, "y", 0, 1000),
+        _whole(body, "w", 1, MAX_DETAIL_SIDE),
+        _whole(body, "h", 1, MAX_DETAIL_SIDE),
+        look,
+    )
 
 
 def parse_view(value: Any) -> View:
@@ -509,4 +686,5 @@ def parse_hello(value: Any) -> Hello:
     body, epoch = _envelope(value)
     resume = None if body.get("resume") is None else _name(body, "resume")
     waiting = _list(body, "waiting", 200)
-    return Hello(epoch, resume, tuple(_name({"waiting": w}, "waiting") for w in waiting))
+    names = tuple(_name({"waiting": w}, "waiting") for w in waiting)
+    return Hello(epoch, resume, names, body.get("untargeted_type") is True)

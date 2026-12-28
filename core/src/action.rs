@@ -86,8 +86,8 @@ pub enum Kind {
     Type {
         /// Exactly what is typed.
         text: String,
-        /// The control that should have the focus.
-        target: Target,
+        /// The control that should have the focus. Without it, the text goes only to a control that takes text.
+        target: Option<Target>,
     },
     /// Presses a key combination.
     Key {
@@ -202,7 +202,9 @@ fn typed(fields: &Fields) -> Option<Kind> {
     if text.chars().any(|c| c.is_control() && c != '\t' && !text::is_line_break(c)) {
         return None;
     }
-    Some(Kind::Type { text, target: target(fields)? })
+    // Without one, only the control that has the keyboard counts. One that is there has to be right.
+    let target = if fields.contains_key("target") { Some(target(fields)?) } else { None };
+    Some(Kind::Type { text, target })
 }
 
 fn chord(fields: &Fields) -> Option<Kind> {
@@ -298,7 +300,8 @@ impl Action {
                 "x": from.x, "y": from.y, "x2": to.x, "y2": to.y, "target": target.to_json()
             })),
             Kind::Scroll { at, dx, dy } => object(json!({"x": at.x, "y": at.y, "dx": dx, "dy": dy})),
-            Kind::Type { text, target } => object(json!({"text": text, "target": target.to_json()})),
+            Kind::Type { text, target: Some(target) } => object(json!({"text": text, "target": target.to_json()})),
+            Kind::Type { text, target: None } => object(json!({ "text": text })),
             Kind::Key { chord } => object(json!({"keys": chord.names()})),
             Kind::OpenApp { app } => object(json!({"app": app})),
         };
@@ -323,7 +326,8 @@ impl Action {
 
     pub(crate) fn target(&self) -> Option<&Target> {
         match &self.kind {
-            Kind::Click { target, .. } | Kind::Drag { target, .. } | Kind::Type { target, .. } => Some(target),
+            Kind::Click { target, .. } | Kind::Drag { target, .. } => Some(target),
+            Kind::Type { target, .. } => target.as_ref(),
             _ => None,
         }
     }

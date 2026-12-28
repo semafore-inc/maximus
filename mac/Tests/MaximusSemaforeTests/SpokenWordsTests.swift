@@ -35,7 +35,7 @@ private let measuredRounds = Int(ProcessInfo.processInfo.environment["MAXIMUS_ME
 @MainActor @Suite(.serialized, .enabled(if: RealServer.python != nil, RealServer.missing), .timeLimit(.minutes(5)))
 struct SpokenWordsTests {
     private static let script = [(ms: 300, text: "make this"), (900, "make this a bar chart"), (1500, "make this a bar chart please")]
-    private static let answers: JSONValue = .array(["wait", .string(WholeApp.click("Bar") + "done \"It is a bar chart now.\"")])
+    private static let answers: JSONValue = .array(["wait"] + Array(repeating: .string(WholeApp.click("Bar") + "done \"It is a bar chart now.\""), count: 3))
 
     /// Sound in the pace of a real microphone.
     private func hear(_ app: WholeApp, ms: Int, loudness: Float, until isDone: () -> Bool = { false }) async throws {
@@ -55,14 +55,15 @@ struct SpokenWordsTests {
         try await hear(app, ms: 1400, loudness: 0.001)
     }
 
-    @Test func wordsBecomeAStepBeforeTheSentenceEnds() async throws {
+    @Test func anOrdinaryButtonWaitsForTheSentenceToEnd() async throws {
         let server = try await RealServer(["answers": Self.answers, "words": true])
         let app = WholeApp(try server.place, hearing: ScriptedHearing(Self.script))
         try await listening(app)
         try await hear(app, ms: 1400, loudness: 0.3) { app.world.chart == .bar }
-        #expect(app.world.chart == .bar && app.session.transcript == "make this a bar chart", "the person still speaks")
+        #expect(app.world.chart != .bar, "an ordinary button waits for the remaining words")
         try await hear(app, ms: 1000, loudness: 0.001)
         try await eventually { server.words.last?["final"]?.bool == true }
+        try await eventually { app.world.chart == .bar }
         #expect(app.session.transcript.isEmpty)
         app.session.shutDown()
     }
@@ -79,8 +80,9 @@ struct SpokenWordsTests {
         try await hear(app, ms: 1400, loudness: 0.001)
         guard app.microphone.isOn else { return print("ITS OWN WORD FOR WORDS IS NOT TESTED: this server does not say that it takes them") }
         // How fast it is has a test of its own.
-        try await hear(app, ms: 6000, loudness: 0.3) { app.world.chart == .bar }
-        #expect(app.world.chart == .bar)
+        try await hear(app, ms: 1600, loudness: 0.3)
+        try await hear(app, ms: 1200, loudness: 0.001)
+        try await eventually(within: 10) { app.world.chart == .bar }
         app.session.shutDown()
     }
 
@@ -89,12 +91,13 @@ struct SpokenWordsTests {
         let server = try await RealServer(["words": true])
         let app = WholeApp(try server.place, hearing: ScriptedHearing(Self.script))
         try await listening(app)
-        try await hear(app, ms: 500, loudness: 0.3)
+        // It hears 600 ms from before the first loud moment too, and the second part of the script comes after 900.
+        try await hear(app, ms: 200, loudness: 0.3)
         app.session.setMicrophone(on: false)
         try await eventually { server.words.contains { $0["final"]?.bool == true } }
         let last = server.words.first { $0["final"]?.bool == true }
         guard let cut = last?["cut"]?.bool else { return print("BROKEN-OFF WORDS ARE NOT TESTED: this server does not know them") }
-        #expect(cut && last?["words"] == "make this")
+        #expect(cut && last?["words"] == "make this", "it was \(last?["words"]?.string ?? "nothing")")
         app.session.shutDown()
     }
 

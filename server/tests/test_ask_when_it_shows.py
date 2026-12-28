@@ -78,9 +78,9 @@ def test_the_next_step_comes_one_answer_after_the_screen_shows_the_last_one():
     s = program("click bar", "click bar and", "click bar and then pie", gap=0.65)
     assert s.labels == ["Bar", "Pie"]
     first, second = at(s, "maximus.action")
-    # It ran for 0.4 s and showed 0.3 s later. The question about the last words was out at that moment.
+    # It ran for 0.4 s and showed 0.3 s later. The question about the last words waited for its result.
     assert second - first == pytest.approx(0.4 + 0.3 + 1.0, abs=0.1)
-    assert s.session.counters["outrun"] >= 1
+    assert s.session.counters["outrun"] == 0
 
 
 def test_nothing_is_taken_back_while_another_step_still_runs():
@@ -116,6 +116,7 @@ def scene_with_areas(place):
         s.show(b"0 0", changed=place)  # long before the step
         await s.say("click bar", gap=0.7)
         s.show(b"0 1", changed=CLOCK)
+        await asyncio.sleep(0.6)  # so long that nobody waits for its result before asking
         await s.say("and then", utterance="u2", gap=0.1)  # the step still runs when this is asked about
         s.finish(s.actions[0]["id"], picture=False)
         s.show(b"0 2", changed=CLOCK)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import math
 from collections import Counter
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
 from . import messages as m
@@ -13,6 +14,7 @@ from .briefing import Briefing
 from .changes import has_changed
 from .checker import Checker, Verdict
 from .conversation import Conversation
+from .detail import Details
 from .gate import Gate
 from .joining import OneSpeech
 from .leftovers import Leftovers
@@ -57,6 +59,7 @@ class Turn:
     complete: bool = False
     at: float = 0.0  # when the model was asked
     silent: bool = True  # nothing has come yet
+    placed: Frame | None = None  # a newer picture that the places of the line being read are from
 
     @property
     def is_empty(self) -> bool:
@@ -87,13 +90,14 @@ class State(Announcer):
         self._checker = checker or Checker(model.for_checks() if isinstance(model, PerSession) else model)
         self.steps: dict[str, Step] = {}
         self.frames = Frames()
-        self.conversation = Conversation().add("system", self._prompt)
+        self.conversation = Conversation.begin(self._prompt)
         #: What happened, as numbers only. Safe to log.
         self.counters: Counter[str] = Counter()
         self._trail = PointerTrail()
         self._device_clock = DeviceClock()
         self._briefing = Briefing()
         self._displays: dict[int, int] = {}
+        self._details = Details()
         self._wake = asyncio.Event()
         self._turns = 0  # rises when work for the old request must stop
         self._working = False
@@ -113,6 +117,8 @@ class State(Announcer):
         self._said_unseen: frozenset[str] = frozenset()  # steps that the model knows no picture shows yet
         self._wanted_again: frozenset[str] = frozenset()  # steps that the model wants to repeat
         self._too_soon: frozenset[str] = frozenset()  # those that it wrote again before it could see them
+        #: Steps of which one more would do them twice while nobody knows what they did: how often it waited.
+        self._held_uncertain: Mapping[str, int] = {}
         #: The steps of the last check, and its newest picture.
         self._looked_at: tuple[frozenset[str], Frame | None] = (frozenset(), None)
         self._awaited: tuple[m.Action, Frame] | None = None  # a step, and the picture without its effect
@@ -129,6 +135,7 @@ class State(Announcer):
         self._back = -math.inf  # when the device last came back on a new connection
         self._old_view: int | None = None  # pictures up to here are from before the connection was lost
         self._gate = Gate()
+        self._checkpoint = False
         self._finishing: m.Reply | None = None
         self._was_done: m.Reply | None = None  # until it is clear whether newer words were for us
         self._failure: tuple[str, bool, str] | None = None  # said once the person has finished speaking

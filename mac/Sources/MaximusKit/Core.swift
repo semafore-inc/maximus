@@ -58,7 +58,7 @@ public enum CoreEvent: Sendable, Equatable {
     case pointer(ScreenPoint?, display: Int)
     /// `frame` is the last picture that was taken before the step's input ended, and for keys and text before the last key went
     /// down. Only a later one shows what the step did.
-    case performed(id: String, Outcome, frame: Int? = nil)
+    case performed(id: String, Outcome, frame: Int? = nil, facts: JSONValue? = nil)
     /// `app` is the one that was in front when the picture was taken, if that is known and it was not Maximus.
     case frame(Int, display: Int, app: String? = nil)
     /// Every control that this picture shows. The core decides whether the server gets them.
@@ -70,6 +70,9 @@ public enum CoreEvent: Sendable, Equatable {
     /// About the speech that ended last, also if somebody speaks again by now.
     case speechComplete(isCut: Bool)
     case typed(String)
+    /// Words that are a simple request, and the step that they ask for. The core runs it here, or takes the words as typed.
+    /// `isSpoken`: they are the speech that is ending now. The core then either takes them or does nothing at all.
+    case simple(String, action: JSONValue, isSpoken: Bool = false)
     case stop, resume, escape
     case approval(id: String, digest: String, yes: Bool)
     /// `to` is what the person calls the place that this connection leads to.
@@ -96,9 +99,9 @@ public enum CoreEvent: Sendable, Equatable {
                 "event": "pointer", "display": .number(Double(display)), "x": point.map { .number($0.x.rounded()) },
                 "y": point.map { .number($0.y.rounded()) },
             ])
-        case .performed(let id, let outcome, let frame):
+        case .performed(let id, let outcome, let frame, let facts):
             .fields(outcome.json.merging([
-                "event": "performed", "id": .string(id), "frame": frame.map { .number(Double($0)) },
+                "event": "performed", "id": .string(id), "frame": frame.map { .number(Double($0)) }, "now": facts,
             ]) { $1 })
         case .frame(let frame, let display, let app):
             .fields([
@@ -111,6 +114,8 @@ public enum CoreEvent: Sendable, Equatable {
             .fields(["event": "speech", "state": .string(state.rawValue), "cut": isCut ? true : nil, "unsure": isUnsure ? true : nil])
         case .speechComplete(let isCut): ["event": "speech", "state": "complete", "cut": .bool(isCut)]
         case .typed(let text): ["event": "typed", "text": .string(text)]
+        case .simple(let text, let action, let isSpoken):
+            .fields(["event": "simple", "text": .string(text), "action": action, "spoken": isSpoken ? true : nil])
         case .stop: ["event": "stop"]
         case .resume: ["event": "resume"]
         case .escape: ["event": "escape"]
@@ -286,6 +291,8 @@ public enum CoreEffect: Sendable, Equatable {
     }
 
     var isQuestion: Bool { if case .approvalShow = self { true } else { false } }
+    /// The core began a step of its own for a simple request.
+    var beginsHere: Bool { if case .checkTarget(let check) = self { check.id.hasPrefix("here-") } else { false } }
 
     /// Accepts a list of name and value pairs, or an object, whose names are then sorted.
     private static func details(_ json: JSONValue?) -> [Detail] {

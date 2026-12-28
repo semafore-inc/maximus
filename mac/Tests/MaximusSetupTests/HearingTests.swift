@@ -35,7 +35,7 @@ import Testing
     @Test func laterLoadsNothingAndGoesOn() throws {
         let (model, files) = model(Self.missing)
         model.leaveHearing()
-        #expect(model.step == .data)
+        #expect(host.settings.finishedSetup, "it was the last step")
         for _ in SetupStep.allCases { model.goOn() }
         #expect(try #require(files).calls.isEmpty, "nothing loads without a press")
     }
@@ -44,7 +44,7 @@ import Testing
     @Test(arguments: [HearingFilesProblem.offline, .noSpace(needed: 1), .damaged, .other]) func laterAfterAFailureEndsTheWish(problem: HearingFilesProblem) throws {
         let (model, files) = model(.failed(problem, left: 1))
         model.leaveHearing()
-        #expect(try #require(files).calls == ["pause"] && model.step == .data)
+        #expect(try #require(files).calls == ["pause"] && host.settings.finishedSetup)
     }
 
     @Test func theButtonStartsItAndLeavingThePageDoesNotStopIt() throws {

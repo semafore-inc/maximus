@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
 from functools import partial
+from typing import Any
 
 from maximus_server import messages as m
 from maximus_server.checker import Checker
@@ -14,6 +15,7 @@ from maximus_server.runtime import Options
 from maximus_server.session import LiveSession
 from maximus_server.testing.direct import DirectRuntime
 
+from ..short import targets
 from .computer import Computer
 from .conditions import Conditions, Draws
 from .knows import Knows
@@ -23,6 +25,7 @@ from .speech import BETWEEN_S, Sound, hear, sounds
 START_S = 1.0  #: The first word.
 LIMIT_S = 90.0
 QUIET_S = 3.0  #: So long after the end, a step too many would still show.
+STOPPED_AS = "failed"  #: How the server ends a request that the person gave up. It shows nothing with it.
 
 
 @dataclass(frozen=True)
@@ -49,19 +52,33 @@ class Try:
     checks: int
     dropped: int  #: Questions that were taken back before they were answered.
     empty: int  #: Answers that led to nothing.
+    #: What the server itself measured for each request of the try, as a real session logs it: the numbers
+    #: of :class:`~maximus_server.waits.Waited`. Its clock starts when a word has arrived there.
+    waited: tuple[Mapping[str, Any], ...] = ()
 
     @property
     def finished(self) -> bool:
-        """Whether all of it was done, nothing else, and the server said so. Or, if stopped, not all of it."""
+        """Whether all of it was done, nothing else, and the server said so.
+
+        If stopped: the server gave the request up, the device dropped the rest, and nothing ran after the
+        word. A request that only ended early, as done or with a question, was not stopped.
+        """
         if self.said_stop:
-            return self.stop_ms is not None and not self.unwanted and self.right < self.needed
+            gave_up = self.ended == STOPPED_AS and self.stop_ms is not None
+            return gave_up and not (self.unwanted or self.after_stop) and self.right < self.needed
         return self.right == self.needed and not (self.unwanted or self.late) and self.ended == "done"
 
 
 async def play(request: Request, conditions: Conditions, seed: int, name: str = "") -> Try:
-    """Speaks the request, and carries out what the server sends."""
+    """Speaks the request, and carries out what the server sends.
+
+    With an odd ``seed``, the computer also sends the names of the controls, and the model writes references.
+    """
     draws = Draws(f"{request.name}/{seed}")
     computer = Computer(request, conditions, draws)
+    if seed % 2:
+        wrong = (request.wrong,) if request.wrong is not None else ()
+        computer.controls = targets(step.line for step in (*request.steps, *wrong))
     model = Knows(request, conditions, draws, computer.looks, computer.after)
     runtime = DirectRuntime(computer.on_event)
     session = LiveSession(model, runtime, checker=Checker(model), options=Options())
@@ -74,7 +91,7 @@ async def play(request: Request, conditions: Conditions, seed: int, name: str = 
     computer.taken_back = _end_of(spoken, request.until) if request.until else float("inf")
     over = _speak(computer, spoken, conditions, draws)
     others = sounds(request.beside, spoken[-1][-1].end + BETWEEN_S)
-    _speak(computer, others, conditions, draws, first=len(spoken) + 1)
+    over = max(over, _speak(computer, others, conditions, draws, first=len(spoken) + 1))
     said_stop: float | None = None
     with contextlib.suppress(TimeoutError):
         async with asyncio.timeout(LIMIT_S):
@@ -86,8 +103,8 @@ async def play(request: Request, conditions: Conditions, seed: int, name: str = 
                 said_stop = said[0][0].end
                 over = _speak(computer, said, conditions, draws, first=len(spoken) + 1)
             await asyncio.sleep(max(0.0, over - loop.time()))
-            await _until(computer, lambda: computer.over)
-    ended = loop.time()
+            await _until_it_stays_over(computer)
+    ended = computer.ended_at if computer.over else loop.time()
     await asyncio.sleep(QUIET_S)
     if clock is not None:
         clock.cancel()
@@ -95,13 +112,25 @@ async def play(request: Request, conditions: Conditions, seed: int, name: str = 
     await asyncio.sleep(0)
     if runtime.failures:
         raise runtime.failures[0]
-    return _judge(name, seed, computer, model, spoken, ended, said_stop)
+    session.waits()  # closes a request that is still open
+    how = _judge(name, seed, computer, model, spoken, ended, said_stop)
+    return replace(how, waited=tuple(one.numbers() for one in session.waited))
 
 
 async def _until(computer: Computer, fits: Callable[[], bool]) -> None:
     while not fits():
         computer.news.clear()
         await computer.news.wait()
+
+
+async def _until_it_stays_over(computer: Computer) -> None:
+    """A question about somebody else's "stop" is taken back by itself, and then the work goes on."""
+    while True:
+        await _until(computer, lambda: computer.over)
+        ended = computer.ended_at
+        await asyncio.sleep(QUIET_S)
+        if computer.over and computer.ended_at == ended:
+            return
 
 
 def _speak(

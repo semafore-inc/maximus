@@ -77,6 +77,10 @@ class Options:
     #: Asks about every step whether it worked. The model sees that itself in its next picture. Without this,
     #: only the end of a request is checked, a step that may not have run, and one that it wants to repeat.
     check_each_step: bool = False
+    #: Asks the checking model about every step that ``intent.py`` flags, before it is sent. Without this,
+    #: only its rules decide, and a flagged step that they are not sure of goes out. A step that is not
+    #: flagged asks nobody either way.
+    ask_about_intent: bool = False
     max_failed_checks: int = 3
     check: float = 8.0  #: How long the checker has to answer.
     check_late: float = 2.0  #: How much longer until a check counts as stuck.
@@ -94,10 +98,24 @@ class Options:
     say_again: float = 30.0  #: How long the person has to say it again. Then those words are left out.
     #: After this long without any answer, new words are asked about at once. No model that works is so slow.
     silent: float = 8.0
-    #: So many earlier pictures may go with a question. After that, a shorter conversation begins: what
-    #: happened in words, and the newest picture. With ``read_ahead`` only ``max_pictures`` counts.
-    keep_pictures: int = 3
-    max_pictures: int = 12  #: The most pictures in one question. Before that, a shorter conversation begins.
+    #: So many earlier pictures may go with a question, besides those that something refers to. Before the
+    #: next one, all of them are taken away at once. With ``read_ahead`` only ``max_pictures`` counts.
+    keep_pictures: int = 1
+    #: At most so many stay longer: what the person pointed at in this request, and what a step was planned
+    #: on whose effect no picture shows yet.
+    referred_pictures: int = 2
+    #: Leaves every word where it was when pictures are taken away. ``False`` begins a shorter conversation
+    #: instead, with only the log in words. Before December 2026 it was so, with 3 for ``keep_pictures`` and 0
+    #: for ``history_step``.
+    keep_words: bool = True
+    #: Up to this share of the screen, only the part that changed goes with a question, next to the last whole
+    #: picture. It needs a device that sends such parts. 0 always sends whole pictures.
+    changed_part: float = 0.0
+    keep_answers: int = 12  #: After so many questions, a shorter conversation begins.
+    #: The log in a shorter conversation begins at the same entry until so many more have come. Older requests
+    #: are one line each. With 0 it begins one entry later with each new one, and nothing tells of the rest.
+    history_step: int = 30
+    max_pictures: int = 12  #: The most pictures in one question. Before that, older ones are taken away.
     #: Has the model server read the newest picture of the live view before words come, and checks only while
     #: the model is not asked anything. ``False`` does neither. It is only for a model server of one's own:
     #: it reads pictures that nobody has asked about, and a hosted one takes money for each.

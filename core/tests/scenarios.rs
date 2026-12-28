@@ -365,7 +365,7 @@ fn a_lost_connection_repeats_nothing() {
     assert_eq!(find(&effects, "capture").unwrap()["on"], false);
     app.send(json!({"event":"performed","id":"a","ok":false}));
     let effects = app.send(json!({"event":"connection","up":true,"resume":"pass"}));
-    let hello = json!({"v":1,"epoch":1,"resume":"pass","waiting":["b","a"]});
+    let hello = json!({"v":1,"epoch":1,"resume":"pass","waiting":["b","a"],"untargeted_type":true});
     assert_eq!(find(&effects, "send").unwrap(), &json!({"effect":"send","track":"maximus.hello","payload":hello}));
     assert_eq!(results(&effects), [ended("b", "cancelled", "connection_lost"), ended("a", "unknown", "")]);
 

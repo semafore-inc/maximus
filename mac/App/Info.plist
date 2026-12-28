@@ -22,6 +22,6 @@
   <key>NSHighResolutionCapable</key><true/>
   <key>NSHumanReadableCopyright</key><string>Maximus is open source, under the Apache License 2.0.</string>
   <key>NSLocalNetworkUsageDescription</key><string>So that Maximus can reach your own server, if you choose one on your home or office network.</string>
-  <key>NSMicrophoneUsageDescription</key><string>So that you can talk to Maximus. It listens only while the bar says “Mic on”. What you say goes only to the server that you chose.</string>
+  <key>NSMicrophoneUsageDescription</key><string>So that you can talk to Maximus. It listens only while the bar says “Mic on”. What you say goes only to the model or server that you chose.</string>
 </dict>
 </plist>

@@ -47,6 +47,17 @@ final class FakeMac: @unchecked Sendable {
     }
 }
 
+extension InputStep {
+    /// The letters of this step.
+    var typed: String {
+        switch self {
+        case .stroke(let stroke): stroke.text
+        case .text(let text): text
+        default: ""
+        }
+    }
+}
+
 /// `RealInput` with a list in place of the computer's events. It cannot be given the real ones here: they need the
 /// permit that only the live mode has.
 @MainActor struct RealInputTests {
@@ -63,6 +74,62 @@ final class FakeMac: @unchecked Sendable {
         let expected = expecting ?? mac.now.reading
         return await withCheckedContinuation { done in input.perform(action, expecting: expected, reply: StepReply { result, _ in done.resume(returning: result) }) }
     }
+    @Test func completedTypingReportsCountsThroughTheInputCallback() async throws {
+        mac.change { $0.reading.value = "private" }
+        let mac = mac
+        events.onPost = { _ in mac.change { $0.reading.value = "private Agenda" } }
+        let action = try Action(.object(["epoch": 1, "task": "t", "rev": 1, "id": "a", "frame": 1, "display": 1,
+            "kind": "type", "text": "Agenda"]))
+        let (outcome, facts) = await withCheckedContinuation { done in
+            input.perform(action, expecting: mac.now.reading, reply: StepReply(observing: { outcome, _, facts in
+                done.resume(returning: (outcome, facts))
+            }))
+        }
+        #expect(outcome == .done)
+        #expect(facts == .object(["text": .array([0, 1]), "changed": true]))
+        let event = CoreEvent.performed(id: "a", outcome, facts: facts)
+        #expect(event.json["now"] == facts)
+    }
+
+    private func factsOfTyping(_ text: String) async throws -> (Outcome, JSONValue?) {
+        let action = try Action(.object(["epoch": 1, "task": "t", "rev": 1, "id": "a", "frame": 1, "display": 1, "kind": "type", "text": .string(text)]))
+        return await withCheckedContinuation { done in
+            input.perform(action, expecting: mac.now.reading, reply: StepReply(observing: { outcome, _, facts in done.resume(returning: (outcome, facts)) }))
+        }
+    }
+
+    /// The page draws the letters some time after the last key.
+    @Test func aTextThatShowsLateIsStillFound() async throws {
+        mac.change { $0.reading.isEmptyField = true }
+        let mac = mac
+        events.onPost = { count in
+            guard count == 2 else { return }
+            DispatchQueue.global().asyncAfter(deadline: .now() + 0.12) { mac.change { ($0.reading.value, $0.reading.isEmptyField) = ("Hi", false) } }
+        }
+        let (outcome, facts) = try await factsOfTyping("Hi")
+        #expect(outcome == .done && facts == .object(["text": .array([0, 1]), "changed": true]))
+    }
+
+    @Test func aTextThatNeverShowsIsSaidToBeMissing() async throws {
+        mac.change { $0.reading.isEmptyField = true }
+        let (outcome, facts) = try await factsOfTyping("Hi")
+        #expect(outcome == .done && facts == .object(["text": .array([0, 0]), "changed": false]))
+    }
+
+    /// A page can have a shortcut on every letter. Where nothing takes text, letters must not press them.
+    @Test func onlyAFieldGetsSingleKeys() async throws {
+        #expect(try await act(["kind": "type", "text": "Hello"]) == .done)
+        #expect(events.steps.map(\.typed).joined() == "Hello" && events.steps.count == 5)
+        let before = events.steps.count
+        mac.change { $0.reading.at.role = "group" }
+        #expect(try await act(["kind": "type", "text": "Hello"]) == .done)
+        #expect(Array(events.steps.dropFirst(before)) == [.text("Hello")])
+        // The first letter would open the editor of the cell, another control, and the rest would be held back.
+        mac.change { $0.reading.at.role = "cell" }
+        #expect(try await act(["kind": "type", "text": "Hello"]) == .done)
+        #expect(events.steps.last == .text("Hello"))
+    }
+
     private let click: [String: JSONValue] = ["kind": "click", "x": 500, "y": 500]
 
     /// The main thread is busy when the step ends. A picture taken meanwhile shows what the step did.
@@ -94,7 +161,7 @@ final class FakeMac: @unchecked Sendable {
     @Test func aKeyCountsFromWhenItGoesDownAndTextFromItsLastPiece() async throws {
         for (fields, isLast) in [
             (["kind": "key", "keys": ["cmd", "left"]], { if case .keyDown = $0 { true } else { false } }),
-            (["kind": "type", "text": "Hello, this is longer than one piece of text"], { if case .text = $0 { true } else { false } }),
+            (["kind": "type", "text": "Hello, this is longer than one piece of text"], { if case .stroke = $0 { true } else { false } }),
         ] as [([String: JSONValue], (InputStep) -> Bool)] {
             let posts = TimedPosts()
             let input = RealInput(events: posts, around: mac.surroundings) { _ in CGRect(x: 0, y: 0, width: 1000, height: 1000) }
@@ -187,7 +254,7 @@ final class FakeMac: @unchecked Sendable {
         #expect(try await act(["kind": "scroll", "x": 5, "y": 5, "dx": 0, "dy": 100]) == .done)
         #expect(events.steps.last == .scroll(at: CGPoint(x: 5, y: 5), dx: 0, dy: 100))
         #expect(try await act(["kind": "type", "text": "Hello"]) == .done)
-        #expect(events.steps.last == .text("Hello"))
+        #expect(events.steps.suffix(5).map(\.typed).joined() == "Hello")
         #expect(try await act(["kind": "key", "keys": ["left"]]) == .done)
         #expect(events.steps.last == .keyUp(123, []))
         #expect(mac.now.putBack.count == 3, "typing leaves the pointer alone")
@@ -278,7 +345,7 @@ final class FakeMac: @unchecked Sendable {
             mac.keyboard.isHeld = false
         }
         #expect(try await act(["kind": "type", "text": "Hi"]) == .done)
-        #expect(asked == 1 && events.steps.last == .text("Hi"))
+        #expect(asked == 1 && events.steps.map(\.typed).joined() == "Hi")
 
         let before = events.steps.count
         events.onPost = { [mac] in if $0 == before + 3 { mac.keyboard.isHeld = true } }
@@ -353,7 +420,7 @@ final class FakeMac: @unchecked Sendable {
         watcher.saw(try move(102))
         #expect(notices.isEmpty && points.count == 2, "a nudge is not a takeover")
         watcher.saw(try move(140))
-        #expect(notices == [.used(.mouse)])
+        #expect(notices == [.used(.pointer)])
         watcher.saw(try #require(OwnEvents.make(.move(CGPoint(x: 500, y: 0)), source: nil).first))
         #expect(notices.count == 1 && points.count == 3)
         watcher.saw(try #require(CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true)))

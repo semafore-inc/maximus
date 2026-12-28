@@ -80,6 +80,36 @@ fn the_dock_beside_an_icon_is_not_the_icon() {
     assert_eq!(click("Claude", "", json!({"role":"AXList","app":"Notes"})), "runs");
 }
 
+/// Stage Manager's row of windows and the app switcher answer only in part. No password is ever typed into them.
+#[test]
+fn the_windows_and_apps_of_macos_are_no_password_fields() {
+    let seen =
+        |bundle: &str, role: &str, secure: Value| json!({"role":role,"secure":secure,"app":"macOS","bundle":bundle});
+    for role in ["button", "group", "image"] {
+        for bundle in ["com.apple.WindowManager", "com.apple.dock"] {
+            assert_eq!(
+                click("Notes", "", seen(bundle, role, Value::Null)),
+                "asks",
+                "{bundle} {role}: its name was not read"
+            );
+        }
+        assert_eq!(click("Notes", "Notes", seen("com.example.dock", role, Value::Null)), "secure_field", "{role}");
+    }
+    assert_eq!(
+        click("Claude", "", seen("com.apple.dock", "AXList", Value::Null)),
+        "target_changed",
+        "beside the icons"
+    );
+    for bundle in ["com.apple.WindowManager", "com.apple.dock"] {
+        // The search field over all apps belongs to the Dock too. A role that was not read could be a field.
+        for role in ["text field", "search field", "combo box", "AXUnknown", ""] {
+            assert_eq!(click("Notes", "Notes", seen(bundle, role, Value::Null)), "secure_field", "{bundle} {role}");
+        }
+        assert_eq!(click("Notes", "Notes", seen(bundle, "button", json!(true))), "secure_field");
+        assert_eq!(click("Password", "Password", seen(bundle, "button", Value::Null)), "secure_field");
+    }
+}
+
 fn onto(target: Value, kind: Value, seen: Value) -> Vec<Value> {
     let mut app = App::working();
     app.act("a", common::merged(json!({ "target": target }), &kind));

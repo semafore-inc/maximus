@@ -105,7 +105,7 @@ import Testing
         connect()
         speak(ms: 400)
         quiet(ms: 400)
-        ear.onWords?(HeardWords("delete it", words: [.init("delete", begin: 0.1), .init("it", begin: 0.9)]))
+        ear.onWords?(HeardWords("delete it", words: [.init("delete", begin: 0.5), .init("it", begin: 1.3)]))
         quiet(ms: 400)
         #expect(!ear.isAsked)
         quiet(ms: 400)
@@ -127,6 +127,71 @@ import Testing
         #expect(link.words.map(text) == ["Open the budget.", "not that"])
     }
 
+    /// The end of a sentence is heard again for up to a second. A "stop" right after it must not wait for that.
+    @Test func whoeverGoesOnWaitsForNoSecondHearing() {
+        connect()
+        speak(ms: 400)
+        quiet(ms: 520)
+        #expect(ear.isAsked && ear.hurries == 0)
+        ear.first = "Open the budget."
+        speak(ms: 60)
+        #expect(ear.hurries == 1 && ear.starts == 2, "what is said now is heard at once")
+        #expect(link.words.map(text) == ["Open the budget."])
+        speak(ms: 100)
+        ear.says("not that")
+        #expect(speech == ["started", "ended", "started", "partial"] && link.words.map(text).last == "not that")
+    }
+
+    /// All of it was heard, so what follows is no rest of it.
+    @Test func whatFollowsAnUnclearSentenceIsHeard() {
+        connect()
+        speak(ms: 400)
+        quiet(ms: 520)
+        ear.end(HeardWords("", isCut: true, isUnclear: true))
+        #expect(link.words.last?["cut"] == true && session.problem != nil)
+        speak(ms: 200)
+        #expect(ear.starts == 2 && ear.heard >= 200 * 16)
+        ear.says("stop that")
+        #expect(link.words.map(text).last == "stop that")
+    }
+
+    // MARK: From before the first loud moment
+
+    /// Many sentences begin softly. Here nothing of the sound leaves the Mac.
+    @Test func theRecogniserGetsWhatWasBeforeTheFirstLoudMoment() {
+        connect()
+        speak(ms: 60)
+        #expect(ear.starts == 1)
+        #expect(ear.heard == SoundBefore.here + 60 * 16, "speech is noticed with the third piece")
+        #expect(link.sound == 0)
+    }
+
+    /// The first request after a break makes the connection.
+    @Test func soDoesTheFirstSentenceAfterABreak() {
+        connect()
+        link.onEvent?(.connection(up: false))
+        link.onEvent?(.link(.resting))
+        quiet(ms: 3000)
+        speak(ms: 200)
+        link.onEvent?(.link(.connected))
+        link.onEvent?(.connection(up: true))
+        link.onEvent?(.ready(["v": 1, "epoch": 1, "words": true]))
+        #expect(ear.starts == 1)
+        #expect(ear.heard == SoundBefore.here + 200 * 16)
+    }
+
+    /// The README promises that no more than a fifth of a second goes along then.
+    @Test func afterStopItIsStillAFifthOfASecond() {
+        connect()
+        speak(ms: 400)
+        session.stop()
+        link.onEvent?(.ready(["v": 1, "epoch": 2, "words": true]))
+        let starts = ear.starts
+        quiet(ms: 1500)
+        speak(ms: 200)
+        #expect(ear.starts == starts + 1 && ear.heard == SoundBefore.sent + 200 * 16)
+    }
+
     // MARK: When each word was said
 
     /// "This one" is where the pointer was when the word was said, and not when it was understood.
@@ -134,11 +199,11 @@ import Testing
         connect()
         let begin = clock.nowMs
         speak(ms: 1000)
-        ear.onWords?(HeardWords("click this", words: [.init("click", begin: 0.2), .init("this", begin: 0.7)]))
+        ear.onWords?(HeardWords("click this", words: [.init("click", begin: 0.6), .init("this", begin: 1.1)]))
         let words = try #require(link.words.last?["words"]?.array)
         #expect(words.map { $0["w"]?.string } == ["click", "this"])
         let at = words.compactMap { $0["at"]?.int }
-        // The recogniser also gets a fifth of a second from before the first loud moment.
+        // The recogniser also gets 600 ms from before the first loud moment.
         #expect(abs(at[0] - Int(begin)) <= 80 && at[1] - at[0] == 500, "\(at), \(begin)")
     }
 
@@ -149,7 +214,7 @@ import Testing
         speak(ms: 200)
         clock.advance(by: 900)
         for _ in 0..<45 { microphone.onSamples?((0..<320).map { $0.isMultiple(of: 2) ? 0.2 : -0.2 }) }
-        ear.onWords?(HeardWords("this", words: [.init("this", begin: 0.2)]))
+        ear.onWords?(HeardWords("this", words: [.init("this", begin: 0.6)]))
         let at = try #require(link.words.last?["words"]?.array?.first?["at"]?.int)
         #expect(abs(at - Int(begin)) <= 80, "\(at), \(begin)")
     }
@@ -198,6 +263,36 @@ import Testing
         quiet(ms: 520)
         ear.end("")
         #expect(speech == ["started", "ended"] && link.words.map(text) == [""] && link.words.last?["final"] == true)
+    }
+
+    /// A recogniser may write a mark for a noise. The server would take that for something that was said, and ask what it was.
+    @Test(arguments: [".", " … ", "?!", "—"]) func aTextWithoutAnyWordIsNone(mark: String) {
+        connect()
+        speak(ms: 400)
+        ear.says(mark)
+        #expect(link.words.isEmpty && session.transcript.isEmpty && speech == ["started"])
+        quiet(ms: 520)
+        ear.end(mark)
+        #expect(speech == ["started", "ended"] && link.words.map(text) == [""] && link.words.last?["final"] == true)
+        #expect(link.words.last?["cut"] == nil && session.problem == nil)
+    }
+
+    /// Nobody was told of it, so nobody is told of its end.
+    @Test func aShortNoiseWithAMarkGoesNowhere() {
+        connect()
+        speak(ms: 80)
+        ear.says(".")
+        quiet(ms: 600)
+        ear.end(".")
+        #expect(speech.isEmpty && link.words.isEmpty)
+    }
+
+    @Test(arguments: ["5", "नहीं", "是"]) func aWordNeedsNoLatinLetter(word: String) {
+        connect()
+        speak(ms: 400)
+        quiet(ms: 520)
+        ear.end(word)
+        #expect(link.words.map(text) == [word])
     }
 
     /// "No" can be shorter than a noise has to be.
@@ -282,7 +377,8 @@ import Testing
         connect()
         speak(ms: 400)
         ear.says("delete the")
-        quiet(ms: 3600)
+        // After "the" the sentence goes on, so its end is asked for later.
+        quiet(ms: Int(Endpoint.openMs) + 3100)
         #expect(link.words.last?["cut"] == true && link.words.last.map(text) == "delete the" && speech.last == "ended cut")
     }
 

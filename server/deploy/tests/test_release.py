@@ -280,3 +280,32 @@ def test_the_recipe_of_the_image_is_whole():
     assert len(scripts) == 6
     for script in scripts:
         assert subprocess.run(["sh", "-n", "-c", script], check=False).returncode == 0, script
+
+
+def test_the_app_says_which_commit_it_was_put_together_from(tmp_path, monkeypatch):
+    whole, source = release.app(MODELS[0], places=1, warm=0, most=1)
+    monkeypatch.setattr(release, "source_revision", lambda: "def305f1c2ab")
+    release.assemble(whole, source, MODELS[0], tmp_path)
+    assert (tmp_path / "src/maximus_server/REVISION").read_text() == "def305f1c2ab\n"
+    monkeypatch.setattr(release, "source_revision", lambda: None)
+    release.assemble(whole, source, MODELS[0], tmp_path)
+    assert not (tmp_path / "src/maximus_server/REVISION").exists(), "rather nothing than a guess"
+
+
+def test_the_commit_of_the_source_is_the_one_that_git_names():
+    found = release.source_revision()
+    head = subprocess.run(["git", "-C", str(release.SERVER), "rev-parse", "HEAD"], capture_output=True, text=True)
+    if head.returncode != 0:
+        assert found is None
+        return
+    commit, _, changed = found.partition("+")
+    assert head.stdout.startswith(commit)
+    assert len(commit) == 12
+    assert changed in ("", "changes")
+
+
+def test_both_images_take_the_revision_of_their_build():
+    for recipe in (release.SERVER / "Dockerfile", release.HERE / "Dockerfile"):
+        text = recipe.read_text()
+        assert "ARG MAXIMUS_REVISION" in text, recipe
+        assert "MAXIMUS_REVISION=${MAXIMUS_REVISION}" in text, recipe

@@ -177,8 +177,8 @@ public final class OwnPanel: NSPanel {
     /// one on the bar, and refused. The points count until the work is over, also while the card of a question makes the bar larger.
     /// - Returns: whether the bar had to move.
     private func makeWay(for points: [ScreenPoint], on display: Int) -> Bool {
-        // Display 1 is the main one, whose menu bar is where macOS begins to count.
-        guard display == 1, let screen = NSScreen.screens.first?.frame else { return false }
+        // Without points there is nothing to keep clear, whichever display was meant.
+        guard let screen = (points.isEmpty ? NSScreen.screens.first : Screens.screen(display))?.frame else { return false }
         field = nil
         aims = points.map { NSPoint(x: screen.minX + $0.x / 1000 * screen.width, y: screen.maxY - $0.y / 1000 * screen.height) }
         let before = panel.frame.origin
@@ -206,15 +206,17 @@ struct BarRoot: View {
 
 struct OverlayRoot: View {
     let model: AppModel
+    var display = 1
     var body: some View {
-        OverlayView(session: model.session, hasButtons: false).textSize(model.settings.textSize)
+        OverlayView(session: model.session, hasButtons: false, display: display).textSize(model.settings.textSize)
     }
 }
 
 /// The drawings over the real screen. Clicks pass through. Each X is a small panel of its own, because a window either
 /// takes clicks or lets them through as a whole.
 @MainActor public final class ScreenOverlay {
-    private let panel: OwnPanel
+    /// One for each display that has something to draw, by the number of the display.
+    private var panels: [Int: OwnPanel] = [:]
     private let model: AppModel
     private var buttons: [String: OwnPanel] = [:]
     private var observer: Any?
@@ -222,13 +224,24 @@ struct OverlayRoot: View {
 
     public init(model: AppModel) {
         self.model = model
-        panel = OwnPanel(content: OverlayRoot(model: model).ignoresSafeArea(), fitsContent: false)
-        panel.ignoresMouseEvents = true
-        panel.setAccessibilityElement(false)
         observer = NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.placeAgain() } }
         watch()
+    }
+
+    /// The displays that the cursor and the drawings are on. The main one always has a panel, so the first drawing is there at once.
+    static func displays(cursor: Int?, drawings: [Drawing]) -> Set<Int> {
+        Set(drawings.map(\.action.display) + [cursor, 1].compactMap(\.self))
+    }
+
+    private func panel(on display: Int) -> OwnPanel {
+        if let panel = panels[display] { return panel }
+        let panel = OwnPanel(content: OverlayRoot(model: model, display: display).ignoresSafeArea(), fitsContent: false)
+        panel.ignoresMouseEvents = true
+        panel.setAccessibilityElement(false)
+        panels[display] = panel
+        return panel
     }
 
     private func placeAgain() {
@@ -241,6 +254,8 @@ struct OverlayRoot: View {
         withObservationTracking {
             let size = model.settings.textSize
             let drawings = model.session.drawings
+            // The cursor may go to a display that has no panel yet.
+            _ = model.session.cursor?.display
             if size != placedFor {
                 placedFor = size
                 placeAgain()
@@ -253,18 +268,23 @@ struct OverlayRoot: View {
     }
 
     private func update(drawings: [Drawing]) {
-        guard let screen = NSScreen.screens.first else {
-            buttons.values.forEach { $0.orderOut(nil) }
-            buttons = [:]
-            return panel.orderOut(nil)
+        let wanted = Self.displays(cursor: model.session.cursor?.display, drawings: drawings)
+        let screens = Dictionary(uniqueKeysWithValues: wanted.compactMap { display in Screens.screen(display).map { (display, $0) } })
+        for (display, panel) in panels where screens[display] == nil {
+            panel.orderOut(nil)
+            panels[display] = nil
         }
-        panel.setFrame(screen.frame, display: true)
-        panel.orderFrontRegardless()
+        for (display, screen) in screens {
+            let panel = panel(on: display)
+            panel.setFrame(screen.frame, display: true)
+            panel.orderFrontRegardless()
+        }
         for (id, button) in buttons where !drawings.contains(where: { $0.id == id }) {
             button.orderOut(nil)
             buttons[id] = nil
         }
         for drawing in drawings where buttons[drawing.id] == nil {
+            guard let screen = screens[drawing.action.display] else { continue }
             let corner = DrawingShape(drawing, in: screen.frame.size, scale: model.settings.textSize.scale).corner
             let session = model.session
             let button = OwnPanel(content: RemoveButton(text: drawing.words) { session.remove(drawing: drawing.id) })

@@ -7,6 +7,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any
 
 from .messages import Action, Target, TaskState
+from .planner import TaskPlan
 from .prompt import quoted
 from .rules import needs_finished_speech, plain
 
@@ -45,6 +46,7 @@ class Task:
     setbacks: int = 0  #: Steps in a row that the device could not carry out.
     misses: int = 0  #: Steps in a row that ran but changed nothing.
     turned_down: int = 0  #: Steps in a row that did not run, because a name or place did not fit.
+    plan: TaskPlan | None = None
     helped: bool = False  #: Whether the person was asked already because nothing worked.
 
 
@@ -318,6 +320,11 @@ class TaskLog:
         """Forgets what may come from these words. What was really done stays."""
         since = self._began.get(utterance, self.version)
         self._entries = [e for e in self._entries if e.version <= since or e.kind not in FROM_WORDS]
+
+    @property
+    def is_full(self) -> bool:
+        """Whether each new entry makes it forget the oldest one."""
+        return len(self._entries) >= self._keep
 
     def since(self, version: int) -> list[Entry]:
         """The entries after ``version``."""

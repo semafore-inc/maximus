@@ -18,6 +18,8 @@ import Foundation
         let words: [Word]
         /// The end is missing, so this can mean the opposite of what was said.
         let isCut: Bool
+        /// All of it was heard, but nobody can tell what it asks for.
+        var isUnclear = false
     }
     enum News: Equatable {
         /// Somebody speaks. It comes before the first word, and `over` follows, unless all is forgotten.
@@ -30,8 +32,6 @@ import Foundation
         case lost
     }
 
-    /// From before the first loud moment, 200 ms.
-    static let before = 3_200
     /// Sound that waits for the recogniser to start, 9 s. It takes no more than 10 s at once.
     nonisolated static let most = 144_000
     /// The recogniser is nearly always done within a third of a second.
@@ -63,6 +63,8 @@ import Foundation
         var count = 0
         var hasStarted = false
         var heard = HeardWords("")
+        /// When its text was last another one.
+        var changedAt: UInt64 = 0
     }
 
     private let hearing: any WordHearing
@@ -81,6 +83,8 @@ import Foundation
     private var hasFailed = false
     /// A sentence had to be cut without a pause. Whatever follows at once is the rest of it, and only its end might say yes.
     private var isRest = false
+    /// Sound since somebody last spoke, for a caller that does not say how long it has been quiet.
+    private var still = 0
 
     /// - Parameter isDoubtful: a yes that is heard now may be no answer. The microphone may hear what this Mac plays, or nobody
     ///   sees the question. A no counts all the same.
@@ -102,6 +106,8 @@ import Foundation
 
     /// - Parameter question: the one that can be answered from now on. Only a sentence that begins after this can be the answer.
     func ask(_ question: Approval?) {
+        // What was said softly before that must not come along with what follows, and answer it.
+        if question != nil, question != self.question, next == nil { recent = [] }
         self.question = question
         guard question == nil else { return }
         sentence?.isTooOld = true
@@ -120,20 +126,28 @@ import Foundation
     /// - Parameters:
     ///   - isSpeaking: somebody speaks, or did less than half a second ago.
     ///   - isSure: it has lasted too long for a knock.
-    func take(_ samples: [Float], isSpeaking: Bool, isSure: Bool) {
+    ///   - quietMs: for how long nobody has spoken. Without it, only that it is half a second or more is known from `isSpeaking`.
+    func take(_ samples: [Float], isSpeaking: Bool, isSure: Bool, quietMs: UInt64? = nil) {
+        still = isSpeaking ? 0 : still + samples.count
+        let quiet = quietMs ?? (isSpeaking ? 0 : Endpoint.usualMs + UInt64(still) * 1000 / 16_000)
+        // A sentence can end before half a second of quiet. The rest of that quiet is no new speech.
+        let isNew = isSpeaking && quiet < Endpoint.closedMs
         if sentence == nil || sentence?.isEnding == true {
             recent += samples
-            if !isSpeaking { isRest = false }
-            if isSpeaking, next == nil { next = new() }
-            if next == nil { recent = recent.suffix(Self.before) }
+            if !isNew { isRest = false }
+            let goesOn = isNew && next == nil
+            if goesOn { next = new() }
+            if next == nil { recent = recent.suffix(SoundBefore.here) }
             doubt()
+            // It may be a "stop", and nothing hears it before the last sentence is done.
+            if goesOn, sentence != nil { hearing.hurry() }
             guard sentence == nil else { return }
             begin()
         } else {
             feed(samples)
         }
         doubt()
-        follow(isSpeaking: isSpeaking, isSure: isSure)
+        follow(isSpeaking: isSpeaking, isSure: isSure, quiet: quiet)
     }
 
     private func doubt() {
@@ -175,16 +189,20 @@ import Foundation
         hearing.hear(now.waiting)
     }
 
-    private func follow(isSpeaking: Bool, isSure: Bool) {
+    /// The sentence is over once it has been quiet for as long as its words ask for: see `Endpoint`.
+    private func follow(isSpeaking: Bool, isSure: Bool, quiet: UInt64) {
         if isSure { announce() }
         guard let now = sentence, now.hasStarted else { return }
         guard now.count < Self.longest else {
             isRest = isSpeaking
             return finish()
         }
-        guard !isSpeaking else { return }
+        let pause = Endpoint.pauseMs(after: now.heard.text)
+        guard quiet >= pause else { return }
         // Somebody who speaks softly is not heard by loudness alone.
         if let last = now.heard.words.last, clock.nowMs < time(of: last, in: now) + Self.wordMs { return }
+        // An early end needs a text that the recogniser has stopped writing.
+        if pause < Endpoint.usualMs, clock.nowMs < now.changedAt + Endpoint.settledMs { return }
         finish()
     }
 
@@ -199,9 +217,10 @@ import Foundation
     // MARK: Words
 
     private func heard(_ words: HeardWords) {
-        guard let now = sentence, now.hasStarted, !words.text.isEmpty else { return }
+        guard let now = sentence, now.hasStarted, words.hasWord else { return }
         hasFailed = false
         guard words.text.utf8.count <= Self.mostText else { return breakOff() }
+        if words.text != now.heard.text { sentence?.changedAt = clock.nowMs }
         sentence?.heard = words
         guard let question = now.question else {
             announce()
@@ -242,13 +261,18 @@ import Foundation
         end(HeardWords(heard.text, words: heard.words, isCut: true))
     }
 
-    private func end(_ words: HeardWords) {
+    private func end(_ heard: HeardWords) {
+        // Without any word, nothing was said, and the server gets an empty text. It would take a mark for something that was said.
+        let words = heard.hasWord ? heard : HeardWords("", isCut: heard.isCut, isUnclear: heard.isUnclear)
         sentence?.isEnding = true
         hasFailed = words.isCut
         guard let about = sentence?.question else { return close(words) }
         // Nobody knows what was missed.
         if words.isCut { return close(words) }
-        switch ShortAnswer(words.text, to: about.summary, isSpoken: true) {
+        let answer = ShortAnswer(words.text, to: about.summary, isSpoken: true)
+        // Hearing it again must not agree to a step. Then what was heard first counts.
+        if let first = words.first, answer == .yes, ShortAnswer(first, to: about.summary, isSpoken: true) != .yes { return end(HeardWords(first)) }
+        switch answer {
         // "Yes", a pause, "but not that": what is being said now may take it back.
         case .yes where next == nil:
             let counts = question == about && sentence?.isTooOld == false && sentence?.isDoubtful == false && !isDoubtful()
@@ -266,7 +290,7 @@ import Foundation
     /// The end of a request.
     private func close(_ words: HeardWords) {
         guard let now = sentence else { return }
-        if words.text.isEmpty, !now.isAnnounced {
+        if words.text.isEmpty, !now.isAnnounced, now.question != nil || !words.isUnclear {
             // What follows would be the rest of it, and only its end might say yes.
             if words.isCut, now.question != nil { tell(.lost) }
             // Otherwise it was a noise that nobody was told of, too short for a word.
@@ -286,13 +310,13 @@ import Foundation
         if next != nil {
             begin()
         } else {
-            recent = recent.suffix(Self.before)
+            recent = recent.suffix(SoundBefore.here)
         }
     }
 
     private func made(of heard: HeardWords, in sentence: Sentence) -> Words {
         let words = heard.words.map { Words.Word(text: $0.text, at: time(of: $0, in: sentence)) }
-        return Words(sentence: sentence.name, text: heard.text, words: words, isCut: heard.isCut)
+        return Words(sentence: sentence.name, text: heard.text, words: words, isCut: heard.isCut, isUnclear: heard.isUnclear)
     }
 
     private func time(of word: HeardWords.Word, in sentence: Sentence) -> UInt64 {

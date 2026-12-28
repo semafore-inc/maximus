@@ -18,12 +18,12 @@ import Testing
         var ended = 0
         private(set) var model: AppModel!
 
-        init(canConnect: Bool = true, tokens other: (any TokenStoring)? = nil, saved: AppSettings = AppSettings(), account: Account? = nil, ownApp: OwnApp? = nil) {
+        init(canConnect: Bool = true, tokens other: (any TokenStoring)? = nil, saved: AppSettings = AppSettings(), account: Account? = nil) {
             store.save(saved)
             let clock = ManualClock()
             model = AppModel(
                 store: store, permissions: FakePermissions(), clock: clock, canConnect: canConnect,
-                tokens: other ?? tokens, account: account, ownApp: ownApp
+                tokens: other ?? tokens, account: account
             ) { [unowned self] wish in
                 wishes.append(wish)
                 links.append(Snapshots.NoLink())
@@ -110,48 +110,6 @@ import Testing
         }
     }
 
-    // MARK: The person's own app at Semafore
-
-    @Test func theOwnAppHasItsOwnWayIn() {
-        let app = OwnApp.pretend(endsIn: 20)
-        let desk = Desk(ownApp: app)
-        #expect(desk.model.offersOwnApp && !desk.model.usesServer, "nobody chose it yet")
-        desk.model.choose(.ownApp)
-        #expect(desk.model.isOwnApp && !desk.model.isHosted && desk.model.serverName == "your app at Semafore")
-        #expect(desk.wishes[1].server == nil && desk.wishes[1].hosted != nil)
-        #expect(desk.model.notice == nil)
-        // Another key, or none, is another connection.
-        app.forget()
-        #expect(desk.wishes.count == 3 && desk.ended == 2)
-        desk.model.choose(.thisMac)
-        app.onChange()
-        #expect(desk.wishes.count == 4, "it matters only to those who use it")
-    }
-
-    /// The bar says it to those who never open Settings.
-    @Test func theBarSaysInTimeThatTheKeyRunsOut() {
-        var saved = AppSettings()
-        saved.destination = .ownApp
-        let desk = Desk(saved: saved, ownApp: .pretend(endsIn: 3))
-        #expect(desk.model.notice?.contains("in 3 days") == true)
-        desk.model.ownApp?.clearNotice()
-        #expect(desk.model.notice == nil)
-    }
-
-    @Test func theOwnAppIsNotOfferedBesideASignIn() {
-        #expect(!Desk(account: .pretend(), ownApp: .pretend()).model.offersOwnApp)
-        #expect(Desk(account: .pretend(), ownApp: .pretend(endsIn: 9)).model.offersOwnApp, "or nobody could remove the key")
-        let forgotten = Desk(account: .pretend(), ownApp: .pretend(endsIn: 9))
-        forgotten.model.ownApp?.forget()
-        #expect(forgotten.model.offersOwnApp, "or nobody would see how to end the key")
-        #expect(!Desk(canConnect: false, ownApp: .pretend()).model.offersOwnApp)
-        var saved = AppSettings()
-        saved.destination = .ownApp
-        let desk = Desk(saved: saved, account: .pretend(), ownApp: .pretend(endsIn: 9))
-        #expect(desk.model.offersOwnApp && desk.model.isOwnApp, "who has it can go on")
-        #expect(!Desk(saved: saved).model.usesServer, "a copy without it leads nowhere")
-    }
-
     // MARK: The hosted Maximus
 
     @Test func theHostedOneHasItsOwnWayIn() async throws {
@@ -183,5 +141,21 @@ import Testing
             #expect(desk.model.account == nil && !desk.model.isHosted && !desk.model.usesServer)
             #expect(desk.wishes[0].hosted == nil && desk.wishes[0].server == nil)
         }
+    }
+}
+
+/// The About section of the settings.
+@MainActor struct AboutModelTests {
+    @Test func aCopyWithoutTheClientSaysSoBeforeTheAppFillsInTheRest() {
+        let model = ServerChoiceTests.Desk(canConnect: false).model!
+        #expect(model.about.app.last?.value == "built without it")
+        #expect(model.about.notes.count == 1)
+    }
+
+    @Test func whatTheAppFillsInIsShown() {
+        let model = ServerChoiceTests.Desk().model!
+        model.build = BuildRevisions(version: "1.3.0", commit: "7a543c0aaaaabbbb", core: "0.1.0 (7a543c0aaaaa)", client: .built(protocolVersion: "1.0", revision: nil))
+        #expect(model.about.summary.hasPrefix("Maximus: 1.3.0 (7a543c0aaaaa)\nCore: 0.1.0 (7a543c0aaaaa)\nClient library: protocol 1.0, revision unknown"))
+        #expect(model.about.notes == ["Not connected to a server, so nothing is known about it."])
     }
 }

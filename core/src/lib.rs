@@ -24,7 +24,7 @@ mod text;
 mod words;
 
 pub use action::{Action, Kind, Target};
-pub use ffi::{maximus_core_free, maximus_core_handle, maximus_core_new, maximus_string_free};
+pub use ffi::{maximus_core_free, maximus_core_handle, maximus_core_new, maximus_core_revision, maximus_string_free};
 pub use machine::Core;
 pub use observed::Observed;
 pub use safety::{Level, Verdict, judge};

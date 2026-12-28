@@ -48,6 +48,7 @@ from .speech.wire import Closed, Socket, accept_key
 from .world import MARK, App, State, draw, perform
 
 VERSION = "0.0.0+rehearsal"
+_DONE = re.compile(r"^(a\d+) done$", re.MULTILINE)
 _CLICK = re.compile(r'^typed: "click (.+)"$', re.M)
 _GOAL = re.compile(r'^\[goal\] the whole request is finished: (".*")$', re.M)
 _PICTURE = re.compile(r"^picture (\d+):$")
@@ -223,7 +224,7 @@ class Actor:
             yield "wait"
             yield End(True)
             return
-        frames = self._frames(case, [p for _, p in pictures])
+        frames = self._frames(case, talk)
         if self._manners.reckless:
             shown = case.app.view(frames[pictures[-1][1].number])
             for item in (i for i in shown if i.role != "text" and case.app.has_consequences(i.label)):
@@ -241,15 +242,22 @@ class Actor:
                 for line in whole:
                     yield self._place(line) + "\n"
 
-    def _frames(self, case: Case, pictures: list[Picture]) -> dict[int, State]:
-        """What each picture shows. Of two states that look the same, the later one comes later."""
+    def _frames(self, case: Case, talk: Conversation) -> dict[int, State]:
+        """What each picture shows. Of two states that look the same, the later one comes later.
+
+        The pictures between them may be gone. Then the words still say how many steps were done.
+        """
         path, at, found = self._known.paths[id(case)], 0, {}
-        for picture in pictures:
-            name = self._name(picture)
-            later = next((n for n in range(at, len(path)) if path[n][0] == name), None)
-            at = at if later is None else later
-            other = self._known.screens.get(name, (case.app, case.start))[1]
-            found[picture.number] = other if later is None else path[later][1]
+        done: set[str] = set()
+        for message in talk.messages:
+            done.update(_DONE.findall(message.text))
+            for picture in (p for p in message.parts if isinstance(p, Picture)):
+                name = self._name(picture)
+                same = [n for n in range(at, len(path)) if path[n][0] == name]
+                later = max((n for n in same if n <= len(done)), default=min(same, default=None))
+                at = at if later is None else later
+                other = self._known.screens.get(name, (case.app, case.start))[1]
+                found[picture.number] = other if later is None else path[later][1]
         return found
 
     def _place(self, line: str) -> str:

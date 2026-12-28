@@ -106,6 +106,15 @@ class RealTest(unittest.TestCase):
         cls.publish()
 
     @classmethod
+    def put_server(cls, folder):
+        """What build-server.sh would make, with small programs in place of Python and one of its libraries."""
+        for kind in ("arm64", "x86_64"):
+            for part in ("bin/python3.13", "lib/python3.13/lib-dynload/_json.cpython-313-darwin.so"):
+                place = folder / kind / part
+                place.parent.mkdir(parents=True)
+                shutil.copy(cls.folder / f"small-{kind}", place)
+
+    @classmethod
     def git(cls, *args):
         done = run(
             "git", "-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null",
@@ -135,6 +144,7 @@ class RealTest(unittest.TestCase):
         app = out / "Maximus.app"
         (app / "Contents/MacOS").mkdir(parents=True)
         shutil.copy(self.program, app / "Contents/MacOS/Maximus")
+        self.put_server(app / "Contents/Resources/Server")
         run("ditto", FRAMEWORK, app / "Contents/Frameworks/Sparkle.framework", check=True)
         for services in ("XPCServices", "Versions/B/XPCServices"):
             path = app / "Contents/Frameworks/Sparkle.framework" / services

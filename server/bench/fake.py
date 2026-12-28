@@ -23,6 +23,10 @@ _WORDS = re.compile(r'^(heard more|heard instead|heard) \((finished|still speaki
 _POINTED = re.compile(r'^"(\w+)" was said while the person pointed at (\d+) (\d+) in picture (\d+)$')
 
 
+#: The first line of an answer to new words: whether something is only to be shown.
+MODES = {False: "mode do", True: "mode show"}
+
+
 @dataclass(frozen=True)
 class Habits:
     """How a fake model behaves. Times are in seconds."""
@@ -66,9 +70,11 @@ class FakeModel:
         checking = conversation.messages[0].text == CHECK_PROMPT
         text = self._check(conversation) if checking else self._spoil(self._answer(read_back(conversation)))
         await asyncio.sleep(self._habits.first)
-        for start in range(0, len(text), 4):
+        # The mode comes with the first piece, so that the times are those of the steps, as they always were.
+        with_first = len(text.partition("\n")[0]) + 1 if text.startswith(tuple(MODES.values())) else 0
+        for start in range(with_first, len(text), 4):
             await asyncio.sleep(self._habits.per_piece)
-            yield text[start : start + 4]
+            yield text[0 if start == with_first else start : start + 4]
         yield End(True, output_tokens=len(text) // 4 + 1)
 
     async def warm(self, conversation: Conversation) -> None:
@@ -91,7 +97,7 @@ class FakeModel:
         else:
             if not lines and known.finished:
                 return "done"
-        return "\n".join(lines) or "wait"
+        return "\n".join([MODES[self._case.show is not None], *lines]) if lines else "wait"
 
     def _place(self, move: Move, known: Known) -> str:
         if "@" not in move.line:
@@ -150,7 +156,9 @@ def read_back(conversation: Conversation) -> Known:
                 picture, sent = part.number, ""
             elif isinstance(part, Controls):
                 continue  # it knows the screen already
-            elif part.startswith(("not sent", "The request changed")):
+            elif any(
+                line.startswith(("not sent", "not done", "The request changed")) for line in part.splitlines()
+            ):
                 sent = ""  # it did not happen, so it has to be written again
             elif part.startswith("The person has finished speaking"):
                 finished = True

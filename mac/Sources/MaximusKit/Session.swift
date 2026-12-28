@@ -54,8 +54,16 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     public private(set) var isPaused = false
     public private(set) var atPassword = false
     public private(set) var problem: String?
+    /// How many pictures leave, and how old the one of the last question was. Only for the person to look at.
+    public private(set) var pictureNumbers = PictureNumbers()
     /// What the person asked for, if the server gave it up. Stays until they ask for something else or put it away.
     public private(set) var unfinished: String?
+    /// The steps of the last request and how they ended, for a request that was not finished.
+    public var trail: Trail { request.trail }
+    /// Whether the server carries the request out, or only shows, helps or watches.
+    private var guiding = Guiding()
+    /// The core took the last simple request as a step of its own.
+    @ObservationIgnored private var beganHere = false
     /// Whether the last server that answered can turn sound into words. If not, the bar offers no microphone.
     public private(set) var canHear = true
     /// How it stands with the server, if there is one.
@@ -74,6 +82,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private let link: any ServerLink
     @ObservationIgnored private let clock: any SessionClock
     @ObservationIgnored private let keyboard: OwnKeyboard
+    /// How many requests were typed, so that only the last one gives the keyboard back.
+    @ObservationIgnored private var sentWords = 0
+    /// How long work waits for the person, and what waits while they write in the bar.
+    @ObservationIgnored private lazy var pause = PersonPause(clock: clock) { [weak self] in self?.tell(.userInput($0)) }
     /// Asked again before every picture and every bit of sound, because a notice may come too late.
     @ObservationIgnored private let isTypingPassword: @MainActor () -> Bool
     /// Shut from a stop, or whatever else pauses the sound, until the person speaks again.
@@ -148,10 +160,14 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// The person began to speak while there was no connection, and it took too long to make one.
     @ObservationIgnored private var hasMissedWords = false
     /// Where pictures go from the server. It says so when a connection comes up.
-    private var onward = Onward.notSaid
+    /// What the server said in `maximus.ready` about who else gets the pictures. It counts for this connection.
+    public private(set) var onward = Onward.notSaid
+    /// What the server said about itself on this connection, for the About section of the settings. See `Revisions.swift`.
+    public private(set) var serverRevisions: ServerRevisions?
     @ObservationIgnored private var request = RequestWords()
     /// Maximus was still at work when the person began to speak.
     @ObservationIgnored private var speechGoesOn = false
+    @ObservationIgnored private lazy var stopWord = StopWord(clock: clock, quiet: { [weak self] in self?.voice.quietMs ?? 0 }) { [weak self] in self?.stop() }
     /// After that time, whoever presses Talk begins something new.
     static let sentenceMs: UInt64 = 10_000
     @ObservationIgnored private var waiting: [CoreEvent] = []
@@ -165,6 +181,27 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     @ObservationIgnored private var pictures = SeenPictures()
     /// From when a picture can show what the last step did.
     @ObservationIgnored private var stepEndedAt: UInt64?
+    /// Where the last step with a place was aimed, and until when that matters most in a picture.
+    @ObservationIgnored private var aim: (display: Int, point: ScreenPoint, parts: [ScreenPart], until: UInt64)?
+    /// The server takes sharp views of a part of the screen, on this connection.
+    @ObservationIgnored private var takesDetail = false
+    @ObservationIgnored private var lastDetail: UInt64?
+    /// Goes up whenever a sharp view that is being taken must not leave any more.
+    @ObservationIgnored private var detailRound = 0
+    /// How far around the place of a step the sharp view reaches, in thousandths of the display.
+    static let detailReach: Double = 100
+    /// The largest part that a server may ask for, each way. More than that is what the pictures are for.
+    static let mostDetail: Double = 500
+    /// What a step did takes a moment to show.
+    static let detailSettleMs: UInt64 = 200
+    /// No more than one in this time, whoever asks.
+    static let detailGapMs: UInt64 = 300
+    /// How far around the place of a step its effect is looked for first, in thousandths of the display.
+    static let aimReach: Double = 150
+    /// For how long after a step.
+    static let aimMs: UInt64 = 5000
+    /// Which part of a display the window in front covers, if anybody knows. Only where it is, never what it shows.
+    @ObservationIgnored public var frontWindow: ((_ display: Int) -> ScreenPart?)?
     /// Lets a new connection carry on the same task. Treated like a password: in memory only, never logged.
     @ObservationIgnored private var resumeToken: JSONValue?
     @ObservationIgnored private var lastPointer: UInt64?
@@ -269,6 +306,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             self?.ear?.forget()
             self?.early = nil
         }
+        voice = VoiceGate(staysHere: hearing != nil)
         ear = hearing.map { hearing in
             Listener(hearing, clock: clock, isDoubtful: { [weak self, played] in played.isAloud || self?.isCardSeen != true }) { [weak self] in self?.heard($0) }
         }
@@ -280,7 +318,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         let isAnswer = (bar == .idle || bar == .listening) && (barText == reply || barText == oldAnswer)
         return BarWords(
             state: bar, text: isAnswer ? "" : barText, transcript: transcript, microphone: microphone, isUnheard: isUnheard, approval: approval,
-            atPassword: atPassword, link: linkState, hasAsked: askedAt != nil, isUnfinished: unfinished != nil)
+            atPassword: atPassword, link: linkState, hasAsked: askedAt != nil, isUnfinished: unfinished != nil, reply: reply, trail: trail,
+            guiding: guiding)
     }
 
     /// What the core says about itself, such as that the server does not answer. Empty for everything else.
@@ -297,6 +336,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         guard linkState != .none, let text = sending.text else { return .yes(destination: destination) }
         return .sending(onward.words(core: text, view: sending.view, isHere: destination == Destination.thisMac.name))
     }
+
+    /// Where the screen goes, short enough to stand next to the eye in the bar.
+    public var screenPlace: String { onward.place(destination) }
 
     public var voiceWords: String { isUnheard ? "No voice" : shownMicrophone.words }
 
@@ -364,26 +406,27 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     public func escape() { tell(.escape) }
     public func resume() {
+        pause.carryOn()
         tell(.resume)
         waitForAnswer()
     }
 
     /// Whether these words are a request. The others are done on this Mac.
     public static func isForServer(_ text: String) -> Bool {
-        let words = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return !words.isEmpty && !here.contains(words.trimmingCharacters(in: .punctuationCharacters))
+        !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && SimpleRequest(text)?.isDoneByTheApp != true
     }
-    private static let here: Set<String> = ["stop", "cancel", "clear", "clear that", "clear the drawings"]
 
     public func submit(_ text: String) {
         // Whoever presses Return twice sends their words, and says no yes with the second one.
         if approval != nil { waitForYes() }
         let words = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !words.isEmpty else { return }
-        switch words.lowercased().trimmingCharacters(in: .punctuationCharacters) {
-        case "stop", "cancel": stop()
-        case "clear", "clear that", "clear the drawings": clearDrawings()
+        switch SimpleRequest(words)?.step {
+        case .stop: stop()
+        case .clearDrawings: clearDrawings()
         default:
+            // Only with nothing under way that the words could belong to. The core looks at that again.
+            let simple = isSpare ? simple(words) : nil
             clearReply()
             hasStoppedStart = false
             // What was said during a wait that is over is no reason to ask again for what comes now.
@@ -393,10 +436,40 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             if bar == .offline { (askedAt, askedWords) = (clock.nowMs, words) }
             let goesOn = isBusy && bar != .offline
             unfinished = nil
-            tell(.typed(words))
+            tell(simple ?? .typed(words))
+            pause.sent()
+            keyboard.hasDraft = false
             request.add(words, goesOn: goesOn)
             waitForAnswer()
+            sentWords += 1
+            giveKeyboardBack(of: sentWords, after: Self.keepsKeyboardMs)
         }
+    }
+
+    /// Return pressed twice still ends in the bar.
+    static let keepsKeyboardMs: UInt64 = 500
+
+    /// The work goes on in the app that was in front, and so can the person. Not while they answer a question or write on.
+    private func giveKeyboardBack(of request: Int, after ms: UInt64) {
+        clock.at(clock.nowMs + ms) { [weak self] in
+            guard let self, request == sentWords, approval == nil, !keyboard.hasDraft else { return }
+            // Held down, it would go on in the other app.
+            guard !keyboard.isReturnDown() else { return giveKeyboardBack(of: request, after: 100) }
+            keyboard.giveUp()
+        }
+    }
+
+    /// The event for words that are a simple request, with the step that the core may run without the server.
+    private func simple(_ words: String, isSpoken: Bool = false) -> CoreEvent? {
+        SimpleRequest(words)?.action(front: frontApp?(nil)).map { .simple(words, action: $0, isSpoken: isSpoken) }
+    }
+
+    /// The sentence that just ended is a simple request, and the core began it. The server then gets its end without the words.
+    private func ranHere(_ words: Listener.Words) -> Bool {
+        guard !words.isCut, !speechGoesOn, !isHandling, let event = simple(words.text, isSpoken: true) else { return false }
+        beganHere = false
+        tell(event)
+        return beganHere
     }
 
     /// The core gives up sooner, and says so on the bar.
@@ -452,6 +525,17 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     /// The person's own mouse or keyboard in another app. Never called for events Maximus made.
     public func personUsed(_ source: InputSource) { tell(.userInput(source)) }
+    /// The same, with a wait that fits what they did. See `PauseTimes`.
+    public func personDid(_ act: PersonAct) {
+        pause.used(act)
+        // The pointer moves all the time, and changes nothing by that.
+        if act != .pointer { link.fresh(from: clock.nowMs) }
+    }
+    /// The bar's field changed. While it holds words, key and text steps for other apps wait.
+    public func draft(isEmpty: Bool) {
+        pause.draft(isEmpty: isEmpty)
+        keyboard.hasDraft = !isEmpty
+    }
 
     /// The microphone is on without a press, as soon as somebody can hear it. Asks for no connection.
     public func listen() {
@@ -722,8 +806,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     private func begin() {
         voice.open()
-        early = EarlyWords()
+        early = newWords
     }
+
+    private var newWords: EarlyWords { EarlyWords(before: ear == nil ? SoundBefore.sent : SoundBefore.here) }
 
     /// The server hears nothing more, so nobody else will say that the sentence is over.
     private func rest() {
@@ -738,12 +824,12 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     /// Whatever was being said belongs to the request that ended here. The rest of it opens nothing and is not sent. The
     /// microphone stays on, so that the person can speak again, and the bar shows that.
-    private func hush() {
+    private func hush(byStop: Bool = true) {
         // The server drops the rest of the sentence at Stop. Nothing may follow it.
         spoken = nil
         endSpeech()
         ends.forget()
-        voice.shut()
+        voice.shut(byStop: byStop)
         ear?.forget()
         early = nil
         link.drop(.stopped)
@@ -770,18 +856,27 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             tell(.speech(.started))
         case .words(let words):
             guard isSpeaking else { return }
-            send(words, isLast: false)
+            // Words that may still be a simple request wait for their end. They leave with the next ones, or at the end.
+            // Never words that take something back: the server stops old work on those at once. See `SimpleRequest.takesBack`.
+            if !speechGoesOn, SimpleRequest.mayBecome(words.text) { spoken?.last = words } else { send(words, isLast: false) }
             transcript = words.text
             tell(.speech(.partial))
+            _ = stopsAloud(words, isOver: false)
         case .over(let words):
-            guard isSpeaking else { return }
-            spoken?.last = words
+            guard isSpeaking, !stopsAloud(words, isOver: true) else { return }
+            spoken?.last = ranHere(words) ? Listener.Words(sentence: words.sentence, text: "", words: [], isCut: false) : words
             transcript = words.text
             endSpeech(isCut: words.isCut)
-            if words.isCut { brokeOff(isLost: words.text.isEmpty) }
+            // What follows a sentence that was heard whole is no rest of it. It may be a "stop".
+            if words.isUnclear { problem = Self.sayAgain } else if words.isCut { brokeOff(isLost: words.text.isEmpty) }
         case .lost: brokeOff(isLost: true)
         case .answer(let approval, let yes): answerAloud(approval, yes: yes)
         }
+    }
+
+    /// Whether the person said "stop" and nothing else while there was work, so that all is stopped now. See `StopWord`.
+    private func stopsAloud(_ words: Listener.Words, isOver: Bool) -> Bool {
+        stopWord.heard(words.text, words: words.words, isOver: isOver, atWork: speechGoesOn) { [weak self] in self?.spoken?.name == words.sentence }
     }
 
     /// The recogniser gave up. What is still being said is the rest of a sentence, and could mean the opposite of the whole one.
@@ -789,8 +884,10 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         let hadMore = ear?.hasMore == true
         ear?.forget()
         if voice.isMidSentence { voice.shut() }
-        if isLost || hadMore { problem = "Maximus could not turn that into text. Please say it again, or type it." }
+        if isLost || hadMore { problem = Self.sayAgain }
     }
+
+    private static let sayAgain = "Maximus could not turn that into text. Please say it again, or type it."
 
     /// Only the words that left before, so that nothing from after a password field got the focus goes along.
     private func sayEnd(isCut: Bool) {
@@ -837,6 +934,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
     /// The person hid an app. The last picture may still show it, and the pointer may rest on it.
     public func appsHidden() {
         lists?.forget()
+        detailRound += 1
         link.drop(.appHidden)
         lookAfresh()
         pointer(at: nil, display: 1)
@@ -863,6 +961,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     public func apply(_ settings: AppSettings) {
         (speed, idleMs) = (settings.actionSpeed, settings.requestIdleMs)
+        keyboard.keeps = settings.keepFocus
         tell(.settings(settings.core))
     }
 
@@ -884,9 +983,11 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case .connection(let up):
             // What is said meanwhile is lost. The rest of that sentence could mean the opposite of the whole one.
             isReady = false
+            pictureNumbers = PictureNumbers(sends: pictureNumbers.sends, rate: pictureNumbers.rate)
             if !up {
                 forgetHearing()
                 onward = .notSaid
+                serverRevisions = nil
                 endSpeech()
                 ear?.forget()
                 if early == nil { voice.shut() }
@@ -910,6 +1011,9 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             isHeard = mayBeHeard && (ear == nil ? hears : takesWords)
             (isReady, canHear) = (true, isHeard)
             onward = Onward(fields.removeValue(forKey: "hosted"))
+            serverRevisions = ServerRevisions(revisions: fields.removeValue(forKey: "revisions"), runtime: fields["runtime"])
+            takesDetail = fields.removeValue(forKey: "detail")?["bytes"]?.number != nil
+            if let runtime = fields.removeValue(forKey: "runtime")?.object { logger.notice("the server runs semafore \(runtime["semafore"]?.string ?? "?", privacy: .public): \(runtime["rate"]?.int ?? 0) pictures a second, of at most \(runtime["bytes"]?.int ?? 0) bytes, changed areas \(runtime["areas"]?.bool ?? false)") }
             // For the connection, which makes the pictures ready.
             fields["picture"] = nil
             if !isHeard {
@@ -924,11 +1028,20 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             }
         case .task(let message):
             if ["done", "failed", "ignored"].contains(message["state"]?.string) { isWaiting = false }
+            guiding = guiding.after(message, epoch: epoch)
             tell(.task(message))
             settle(message)
-        case .action(let message): tell(.action(message))
-        case .say(let message): tell(.say(message))
+        case .action(let message):
+            request.trail.proposed(message)
+            tell(.action(message))
+        case .say(let message):
+            guiding = guiding.told(message, epoch: epoch)
+            tell(.say(message))
         case .seen(let message): tell(.seen(message))
+        case .look(let message): look(closer: message)
+        case .speed(let message):
+            guard message["v"]?.int == 1, message["epoch"]?.int == epoch, let counted = pictureNumbers.counted(message) else { return }
+            pictureNumbers = counted
         case .voice(let works): serverHears(works)
         case .link(let state): if !hasFailed { show(state) }
         case .problem(let words): problem = words
@@ -1041,6 +1154,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         // Before the core hears of the connection, or it would send what it kept.
         if isOld {
             stop()
+            request.trail.ending = .notSent
             unfinished = askedWords
             onGivenBack?()
         }
@@ -1054,12 +1168,50 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         let now = clock.nowMs
         pictures = pictures.adding(frame, at: min(frame.takenAt ?? now, now))
         if let taken = frame.takenAt, let ended = stepEndedAt { frame.isLate = taken <= ended }
+        frame.focus = focus(on: frame.display)
         tell(.frame(frame.number, display: frame.display, app: frame.takenAt.flatMap { frontApp?($0) }))
         if frame.display != 1 {
             sendMarked("maximus.screen", ["frame": .number(Double(frame.number)), "display": .number(Double(frame.display))])
         }
         link.send(frame)
         lists?.received(frame.number, display: frame.display, takenAt: frame.takenAt)
+    }
+
+    // MARK: A sharp view of a part
+
+    /// The same conditions as for a picture.
+    private func maySeeScreen() -> Bool { isCapturing && !isAway && isShown && mayLookAndListen() && !hasFailed }
+
+    /// The server asks for a part of the screen with every pixel. Anything that is no such question is ignored.
+    private func look(closer message: JSONValue) {
+        let number = { (field: String) in message[field]?.number.flatMap { $0.isFinite ? $0 : nil } }
+        guard takesDetail, message["v"]?.int == 1, message["epoch"]?.int == epoch, let display = message["display"]?.int, display >= 1,
+            let name = message["look"]?.string, !name.isEmpty, name.count <= 64,
+            let x = number("x"), let y = number("y"), let width = number("w"), let height = number("h"),
+            width > 0, height > 0, width <= Self.mostDetail, height <= Self.mostDetail,
+            let part = ScreenPart(x: x, y: y, width: width, height: height).onDisplay
+        else { return }
+        showSharply(part, on: display, look: name)
+    }
+
+    private func showSharply(_ part: ScreenPart, on display: Int, look: String?) {
+        let now = clock.nowMs
+        guard takesDetail, maySeeScreen(), lastDetail.map({ now >= $0 + Self.detailGapMs }) ?? true else { return }
+        lastDetail = now
+        detailRound += 1
+        let mine = detailRound
+        screen.detail(of: part, display: display) { [weak self] image in
+            // It took a moment. What may be seen can have changed since.
+            guard let self, let image, detailRound == mine, maySeeScreen() else { return }
+            let frame = pictures.newest(by: clock.nowMs) ?? 0
+            link.send(CapturedDetail(image: image, display: display, part: part, frame: frame, look: look))
+        }
+    }
+
+    /// What matters most in a picture of this display: where the last step was aimed, and then the window in front.
+    private func focus(on display: Int) -> [ScreenPart] {
+        let aimed = aim.flatMap { $0.display == display && clock.nowMs < $0.until ? $0.parts : nil } ?? []
+        return aimed + [frontWindow?(display)].compactMap(\.self)
     }
 
     private func receive(samples: [Float]) {
@@ -1080,11 +1232,11 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             if linkState == .resting, early == nil {
                 // Until then the gate goes on listening for the quiet before it.
                 if allowed.isEmpty { return }
-                (early, cameByItself) = (EarlyWords(), false)
+                (early, cameByItself) = (newWords, false)
                 link.need(.listening)
             }
             // The server is about to say whether it takes words.
-            if ear != nil, bar != .offline, early == nil { early = EarlyWords() }
+            if ear != nil, bar != .offline, early == nil { early = newWords }
             // The same for a sentence that begins without a connection, unless all of it can wait for one.
             if early?.keep(allowed, isSpeech: voice.isMidSentence, most: ear == nil ? EarlyWords.most : EarlyWords.mostHere) != true {
                 if early != nil { hasMissedWords = true }
@@ -1099,7 +1251,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             // "Yes ... but change the time." The step begins in a moment, so nobody waits until it is surely no knock. If it is one, the
             // person is asked once more.
             let isSure = voice.isSurelySpeaking || agreedAloud != nil && voice.isSpeaking
-            ear.take(allowed, isSpeaking: voice.isSpeaking, isSure: isSure)
+            ear.take(allowed, isSpeaking: voice.isSpeaking, isSure: isSure, quietMs: voice.quietMs)
         } else {
             link.send(samples: allowed)
         }
@@ -1217,6 +1369,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
             do {
                 let effects = try core.handle(next, nowMs: clock.nowMs)
                 if case .targetChecked(let id, _, _, _, _, _) = next, effects.contains(where: \.isQuestion) { asked = checks[id] }
+                if case .simple = next { beganHere = effects.contains(where: \.beginsHere) }
                 effects.forEach(carryOut)
                 if case .say(let message) = next { hearAgain(message) }
                 if isFailure(effects) { fail("The safety core stopped working") }
@@ -1265,6 +1418,7 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         case .capture(let next): capture(next)
         case .send(let track, let payload):
             if track == "maximus.result" {
+                request.trail.ended(payload)
                 explain(payload)
                 if payload["id"]?.string == agreedAloud { agreedAloud = nil }
             }
@@ -1278,7 +1432,8 @@ public struct Drawing: Sendable, Equatable, Identifiable {
                 isWaiting = false
                 request.end()
                 agreedAloud = nil
-                hush()
+                // The first number comes with the first connection, and nothing was stopped.
+                hush(byStop: epoch != 0)
                 names.forget()
             }
             epoch = number
@@ -1344,11 +1499,12 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     /// From now on, what the person says can be the answer.
     private func listen(for question: Approval) {
+        voice.forgetSound()
         ear?.ask(question)
     }
 
     private func show(_ state: BarState, _ text: String) {
-        if state == .idle { questions = 0 }
+        if state == .idle { (questions, guiding) = (0, Guiding()) }
         // The end of a connection that nobody used is no loss, and the log has it already.
         let isResting = state == .offline && linkState == .resting
         if state != bar || text != barText, state != .idle, !isResting { note(text.isEmpty ? state.rawValue.capitalized : text) }
@@ -1376,11 +1532,16 @@ public struct Drawing: Sendable, Equatable, Identifiable {
 
     /// The cursor travels first and the control is read on arrival, so the click follows the check at once.
     private func look(at check: TargetCheck) {
+        // The keys would go into the person's draft, or the bar would have to give up the keyboard under their hands.
+        if check.point == nil, check.app == nil, pause.holdsKeys() { return }
         let started = round
         var delay: UInt64 = 0, hasMoved = false
         if let point = check.point {
             delay = speed.travelMs
             cursor = OwnCursor(point: point, display: check.display, travelMs: delay, clicks: cursor?.clicks ?? 0)
+            screen.show(display: check.display)
+            let parts = ([point] + [check.end].compactMap(\.self)).map { ScreenPart(around: $0, reach: Self.aimReach) }
+            aim = (check.display, point, parts, clock.nowMs + Self.aimMs)
             hasMoved = onAim?([point] + [check.end].compactMap { $0 }, check.display) == true
         }
         let mayBeInTheWay = hasMoved ? clock.nowMs + max(delay, Self.makeWayMs) : 0
@@ -1503,20 +1664,35 @@ public struct Drawing: Sendable, Equatable, Identifiable {
         let reading = readings.removeValue(forKey: id)
         if action.point != nil { cursor?.clicks += 1 }
         lists?.hold(true)
+        // They began to write after the look at the control.
+        if action.kind == .type || action.kind == .key, pause.isWriting { return ended(id, .failed("the person is writing to Maximus"), at: nil) }
         // Reported even after everything was let go: the core has to know whether some of it had happened.
-        input.perform(action, expecting: reading, reply: StepReply { [weak self] in self?.ended(id, $0, at: $1) })
+        input.perform(action, expecting: reading, reply: StepReply(observing: { [weak self] in self?.ended(id, $0, at: $1, facts: $2) }))
     }
 
-    private func ended(_ id: String, _ outcome: Outcome, at ms: UInt64?) {
+    private func ended(_ id: String, _ outcome: Outcome, at ms: UInt64?, facts: JSONValue? = nil) {
         lists?.hold(false)
         let ended = min(ms ?? clock.nowMs, clock.nowMs)
         stepEndedAt = max(stepEndedAt ?? 0, ended)
-        tell(.performed(id: id, outcome, frame: pictures.newest(by: ended)))
+        link.fresh(from: ended)
+        lookAtAim()
+        tell(.performed(id: id, outcome, frame: pictures.newest(by: ended), facts: facts))
+    }
+
+    /// The place of the last step stays first in the pictures for a while longer, and is shown sharply once.
+    private func lookAtAim() {
+        guard let aim, clock.nowMs < aim.until else { return }
+        self.aim = (aim.display, aim.point, aim.parts, clock.nowMs + Self.aimMs)
+        clock.at(clock.nowMs + Self.detailSettleMs) { [weak self] in
+            self?.showSharply(ScreenPart(around: aim.point, reach: Self.detailReach), on: aim.display, look: nil)
+        }
     }
 
     private func capture(_ next: Sending) {
         sending = next
         link.pace(next.rate)
+        pictureNumbers = PictureNumbers(
+            sends: next.view != nil, rate: next.view == nil ? nil : next.rate, arrived: pictureNumbers.arrived, ageMs: pictureNumbers.ageMs)
         lists?.turn(on: next.names)
         let on = next.view != nil
         guard on != isCapturing else { return }

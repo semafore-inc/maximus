@@ -30,7 +30,7 @@ import SwiftUI
 
     /// From the menu. Begins at the first page.
     public func open() {
-        if window == nil { makeModel().go(to: .welcome) }
+        if window == nil { makeModel().go(to: .connect) }
         show()
     }
 

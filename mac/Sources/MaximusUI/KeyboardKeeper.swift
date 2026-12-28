@@ -6,10 +6,13 @@ import MaximusKit
     public let keyboard = OwnKeyboard()
     private var observers: [any NSObjectProtocol] = []
     private let windows: @MainActor () -> [NSWindow]
+    private let front: AppInFront
 
-    public init(windows: @escaping @MainActor () -> [NSWindow] = { NSApp?.windows ?? [] }) {
-        self.windows = windows
+    public init(front: AppInFront = .none, windows: @escaping @MainActor () -> [NSWindow] = { NSApp?.windows ?? [] }) {
+        (self.windows, self.front) = (windows, front)
         keyboard.onGiveUp = { [weak self] in self?.giveUp() }
+        keyboard.isInFront = front.isMaximus
+        keyboard.isReturnDown = front.isReturnDown
         let centre = NotificationCenter.default
         // Told on the main thread, at the moment it happens.
         observers = [
@@ -20,6 +23,9 @@ import MaximusKit
                 let gone = (note.object as? NSWindow).map(ObjectIdentifier.init)
                 MainActor.assumeIsolated { self?.look(without: gone) }
             },
+            centre.addObserver(forName: NSApplication.didResignActiveNotification, object: nil, queue: nil) { [weak self] _ in
+                MainActor.assumeIsolated { self?.keyboard.isLeaving = false }
+            },
         ]
     }
 
@@ -28,7 +34,12 @@ import MaximusKit
     private func giveUp() {
         for case let panel as OwnPanel in windows() { panel.giveUpKeyboard() }
         look(without: nil)
+        keyboard.isLeaving = !keyboard.isHeld && front.isMaximus() && !hasOrdinaryWindow
+        if keyboard.isLeaving, !front.handBack() { keyboard.isLeaving = false }
     }
+
+    /// The settings or another window that belongs to an app in front.
+    private var hasOrdinaryWindow: Bool { windows().contains { $0.isVisible && !$0.isMiniaturized && $0.styleMask.contains(.titled) } }
 
     private func look(without gone: ObjectIdentifier?) {
         keyboard.isHeld = windows().contains { $0.isKeyWindow && ObjectIdentifier($0) != gone }

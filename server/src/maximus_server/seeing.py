@@ -26,6 +26,7 @@ class Area:
     width: int
     height: int
     number: int
+    data: bytes = field(default=b"", repr=False, compare=False)  #: Its picture, if the device sent it apart.
 
 
 @dataclass(frozen=True)
@@ -39,6 +40,10 @@ class Frame:
     data: bytes = field(repr=False)
     areas: tuple[Area, ...] | None = None  #: What changed after picture ``since``, if anybody knows.
     since: int = 0
+
+
+#: Over how long the pictures that came are counted.
+PACE_S = 1.0
 
 
 class Frames:
@@ -57,6 +62,7 @@ class Frames:
         #: Which of them ``latest`` was.
         self.seen = 0
         self._forgotten = 0
+        self._lately: tuple[float, ...] = ()  #: When the pictures of the last second came.
 
     def arrive(self) -> int:
         """Counts a picture that has just arrived. :meth:`add` can follow later, once it can be seen."""
@@ -69,6 +75,7 @@ class Frames:
         if arrival <= max(self.seen, self._forgotten):
             return False
         self.seen = arrival
+        self._lately = (*(at for at in self._lately if at > now - PACE_S), now)
         self._frames.pop(frame.number, None)
         self._frames[frame.number] = frame
         self.latest = frame
@@ -80,6 +87,15 @@ class Frames:
         others = {n: names for n, names in self._names.items() if n in self._frames and n != frame.number}
         self._names = {**others, **early}
         return True
+
+    def pace(self, now: float) -> int:
+        """How many pictures came in the last second."""
+        return sum(1 for at in self._lately if now - PACE_S < at <= now)
+
+    def age(self, now: float) -> float | None:
+        """How long ago the newest picture came, in seconds. ``None`` without one."""
+        came = None if self.latest is None else self._came.get(self.latest.number)
+        return None if came is None else now - came
 
     def name(self, number: int, controls: tuple[Control, ...]) -> bool:
         """Takes in the names of the controls in a picture. ``False`` if that has not arrived yet.
@@ -181,7 +197,7 @@ class Frames:
     def clear(self) -> None:
         """Forgets every picture that has arrived."""
         self._forgotten = self.arrivals
-        self._frames, self._came = {}, {}
+        self._frames, self._came, self._lately = {}, {}, ()
         self._names, self._early = {}, {}
         self._pinned = frozenset()
         self.latest = None
@@ -204,6 +220,11 @@ class PointerTrail:
             if point.at <= moment + LATE_MS:
                 return point
         return None
+
+    @property
+    def newest(self) -> Pointer | None:
+        """Where the pointer was last. It may rest there still."""
+        return self._points[-1] if self._points else None
 
     def clear(self) -> None:
         """Forgets every position."""

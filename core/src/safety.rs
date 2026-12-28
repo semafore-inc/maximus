@@ -212,6 +212,10 @@ pub fn judge(action: &Action, seen: &Observed) -> Verdict {
     if is_beside_an_icon(action, &seen.at) {
         return Verdict::Changed("beside");
     }
+    if matches!(action.kind, Kind::Type { target: None, .. }) && !takes_text(&seen.at) {
+        // The server does not know where this goes, so nothing speaks for a control that may be no field.
+        return Verdict::Refuse("takes_no_text");
+    }
     let judged = match &action.kind {
         Kind::Click { name: "click", .. } if lands_in_a_bin(seen) => Edit,
         Kind::Click { name, target, .. } => judge_click(name, &target.label, &seen.at),
@@ -249,7 +253,15 @@ pub(crate) fn takes_text(place: &Place) -> bool {
 
 /// Rows, cells and icons of the Dock. A slow app may give their name and not say that they are no password field.
 fn never_holds_a_secret(place: &Place) -> bool {
-    matches!(role(place), Role::Cell) || is_a_title(place) || place.role == "dock item"
+    matches!(role(place), Role::Cell)
+        || is_a_title(place)
+        || place.role == "dock item"
+        || (apps::shows_the_windows(place) && is_no_field(place))
+}
+
+/// Its role was read, and is one that nobody types into.
+fn is_no_field(place: &Place) -> bool {
+    matches!(role(place), Role::Press | Role::Container) || place.role == "application"
 }
 
 /// The strip of the Dock between its icons, or all of it. A click there does nothing.

@@ -1,17 +1,20 @@
 #!/bin/sh
-# Builds the static library the Mac app links, for Apple silicon.
+# Builds the static library the Mac app links.
 #
-#   scripts/build-macos.sh           Apple silicon
+#   scripts/build-macos.sh           for this kind of Mac
 #   scripts/build-macos.sh --intel   Apple silicon and Intel in one file. Needs: rustup target add x86_64-apple-darwin
 #
 # Result: target/macos/lib/libmaximus_core.a and target/macos/include/
 set -eu
 cd "$(dirname "$0")/.."
 export MACOSX_DEPLOYMENT_TARGET="${MACOSX_DEPLOYMENT_TARGET:-14.0}"
-targets="aarch64-apple-darwin"
+case "$(uname -m)" in
+  x86_64) targets="x86_64-apple-darwin" ;;
+  *) targets="aarch64-apple-darwin" ;;
+esac
 case "${1:-}" in
   "") ;;
-  --intel) targets="$targets x86_64-apple-darwin" ;;
+  --intel) targets="aarch64-apple-darwin x86_64-apple-darwin" ;;
   *) echo "usage: $0 [--intel]" >&2; exit 2 ;;
 esac
 

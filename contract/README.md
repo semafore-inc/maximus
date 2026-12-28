@@ -192,7 +192,7 @@ missing, and without it the core sends nothing.
 window itself and says nothing about it, that looks the same as an empty margin, so a control there can be missing from
 a list with `complete` true. The app takes every larger part that nothing describes as a gap, and also a table, a list
 or a bar that says nothing about what is in it. It says in its own documentation how large a part it can miss; for the
-Mac app that is in [`mac/README.md`](../mac/README.md). This is one more reason why a list is help and no proof.
+Mac app that is in [`mac/docs/behaviour.md`](../mac/docs/behaviour.md). This is one more reason why a list is help and no proof.
 
 - A control without a name is listed with an empty `label`. Without it, there would be a gap.
 - What the picture itself leaves out is no gap: hidden apps, the windows of Maximus, and what is covered or outside the
@@ -320,6 +320,19 @@ Sent as semafore-sdk app events.
 {"v": 1, "epoch": 3, "task": "t1", "rev": 2, "ask": 5, "state": "working", "title": "Changing the chart to bars"}
 ```
 
+`mode` is optional: `show`, `help` or `watch`. It says that nothing is done for the person in this request, so the bar can
+say so. With `show` the server explains and points. With `help` the person does it themselves and the server points at
+each next control. With `watch` it only says when something has happened on the screen. In all three the server sends
+drawings and, except with `watch`, `scroll`, and no other action, whatever the model writes. Without `mode` the request
+is carried out, as it always was. The mode can change while a request is open, for example after "okay, do it": then a
+later `maximus.task` has another `mode` or none. A core or app that does not know the field leaves it out: it permits
+nothing and settles nothing, and every rule about `ask`, `rev` and `epoch` stays as it is.
+
+The Mac app says the mode in the bar's one message: "Showing you where…", "Your turn: …" and "Watching for: …". While the
+server waits for something on the screen, it begins `title` with `Waiting: ` and what it waits for, and the app shows that
+part. With `help`, the last `maximus.say` before that title takes its place, because it says what to do. Any other value of
+`mode` counts as none.
+
 `state` is one of `listening`, `working`, `asking`, `done`, `failed`, `ignored`. `done` is sent only after the result was
 checked. If the last steps ran and changed nothing on the screen, as with copying, that cannot be checked: `done` then
 comes with a `maximus.say` that names them, says that the screen shows no change, and does not claim that they worked.
@@ -346,8 +359,8 @@ with `ignored` or `failed`, without a reply. Words that come later are a new req
 - `from_partial` is true when the person had not finished speaking.
 - `clause_clear` is optional. With `from_partial`, it says this part of the request is already clear, so navigation may
   run at once. Without it, navigation waits as long as an edit does. It never applies to edits.
-- `requested` is optional, for the one step that sends a message. See [Messages that were asked
-  for](#messages-that-were-asked-for).
+- `requested` is optional, for the one step that sends a message. Defined but not in use: no server here sends it. See
+  [Messages that were asked for](#messages-that-were-asked-for).
 - For `highlight` and `circle`, `x` and `y` are the centre, and `w` and `h` the full size.
 
 | Kind | Extra fields |
@@ -359,12 +372,19 @@ with `ignored` or `failed`, without a reply. Words that come later are a new req
 | `click`, `double_click`, `right_click` | `x`, `y`, `target` |
 | `drag` | `x`, `y`, `x2`, `y2`, `target` |
 | `scroll` | `x`, `y`, `dx`, `dy` |
-| `type` | `text` of at most 20,000 characters, `target`. A longer one is `refused` |
+| `type` | `text` of at most 20,000 characters, optional `target`. A longer one is `refused`. See below |
 | `key` | `keys`, such as `["cmd", "s"]` |
 | `open_app` | `app` |
 
 `dx` and `dy` are thousandths of the display's width and height, from -1000 to 1000. Positive `dy` moves down the page,
 and positive `dx` moves right.
+
+A `type` without `target` is for text right after a shortcut such as Command and T, when no field has been seen yet. It goes
+to the control that has the keyboard, and only if that is a text field, a text area, a search field, a combo box or a cell.
+Any other control, also one with an unknown role, ends as `refused` with the reason `takes_no_text`, every time. Nothing else
+is different: a password field and Maximus's own controls are `refused`, the step ends as `stale` with `target_not_found` if
+nothing with the keyboard can be read, and the same steps ask. Leave the field out: `null` or anything malformed is `refused` with `bad_fields`. Send it only to a device
+that said `"untargeted_type": true` in `maximus.hello`. An older one refuses it with `bad_fields`.
 
 `maximus.say`: a short reply shown on the screen. A separate `speech` field is reserved for the second version. It is
 shown only for the current task. So the server names the task with `working` or `asking` first, also when it answers
@@ -373,6 +393,40 @@ without a step.
 ```json
 {"v": 1, "epoch": 3, "task": "t1", "text": "The legend is on the right now."}
 ```
+
+With `failed`, the `maximus.say` before it should say what was done and what was not, in plain words: "I opened the
+calendar, but couldn't find Saturday's event". The app shows it as it is. If none came, the app makes that sentence itself
+from the `maximus.result` of each step of the request: the steps that ended as `done`, by their `kind` and the `label` of
+their `target`, and the last step that ended otherwise, with its `status` and `reason` in plain words. It never shows the
+name of a state or a reason, and never what a step typed.
+
+After `failed`, the app offers up to three choices. Each is an ordinary `maximus.typed` with a new `ask`, so a server
+needs to know none of them, and no message was added. A server may recognise how they begin. The one here does, and keeps
+holding a step of the failed request that may have run:
+
+| Choice | `text` | What the person expects |
+|---|---|---|
+| Continue | `Go on from where you stopped, and leave out what is done: <the request>.`, then optionally ` Done so far: clicked “File”, typed into “Name”.` with the last six steps that ended as `done`, and `3 earlier steps` before them if there were more, and ` This may be done already, so look at the screen first: clicked “Send”.` with those that ended as `unknown` | The rest of the request, and nothing twice |
+| Show me where | `Show me where to do this. Only point, do not click or type: <the request>`, then optionally ` It stopped at: click “Save”.` with the step that did not end as `done` | Only `point`, `highlight`, `circle`, `arrow` or `note`. No input |
+| Try again, if no step ran | `<the request>`, word for word | The same request from the start |
+| Try again, if one did or may have | `Do only what is left of this request: <the request>.`, then what is known: ` Done already: opened Calendar, clicked “New event”.` with steps as for Continue, ` Still to do: click “Saturday”, and what comes after it.` with the step that did not end as `done`, or `Still to do: the rest.`, and ` This may be done already, so look at the screen first: clicked “Send”.` with those that ended as `unknown` | Only what is left. A step that may have run is looked for before it is done |
+
+The parts after the request come from the device, and the names in them from the screen. They are help and no proof, like
+[the names of the controls](#names-of-the-controls): the server looks at a new picture before it decides. Continue is
+offered only if the server said something or a step ended as `done`. Without a connection only Try again is left, and it
+then sends nothing: the words go back into the field for the person to send. If a try fails too, the next one also names what
+the earlier ones did.
+
+A server reads these words as the person's own, so nothing that the app adds may take back what the server holds a step for:
+
+- None of it says "again", "anyway", "once more", "repeat" or "retry", not even as in "do not repeat". In the name of a
+  control, `…` takes the place of such a word: “Send …” for “Send again”. The request itself is left as the person said it.
+- If the person said no to a step (`denied`), no control is named, because naming a step can take back the no. The text then
+  only counts: `Done already: 2 steps. Still to do: the rest.` and `One step may be done already, so look at the screen
+  first.` Show me where then says nothing after the request.
+
+`maximus.ready` may have `local` true: the server knows the control `local`, see [Simple requests on the
+device](#simple-requests-on-the-device). It holds for this connection only.
 
 `maximus.seen`: the newest picture that the server has seen, for the [live view](#the-live-view). Optional `rate`: the most
 pictures a second that it wants from now on.
@@ -391,6 +445,7 @@ Sent as JSON observations. The track name is in the first column.
 | `maximus.control` | `{"v":1,"epoch":4,"event":"stop"}` | Stop, `takeover`, `resume`, `clear_memory` |
 | `maximus.control` | `{"v":1,"epoch":4,"event":"asked","ask":6,"from":"speech"}` | New speech or `resume`. The request is open. Again after `maximus.hello`. `from` is `speech` or `resume`, and may be left out |
 | `maximus.typed` | `{"v":1,"epoch":3,"ask":5,"text":"use blue"}` | The person typed to Maximus |
+| `maximus.control` | `{"v":1,"epoch":3,"event":"local","text":"scroll down","action":{"kind":"scroll","display":1,"x":400,"y":600,"dx":0,"dy":500},"status":"done"}` | The device carried out a [simple request](#simple-requests-on-the-device) by itself. Only to a server that said `local` true in `maximus.ready` |
 | `maximus.instructions` | `{"v":1,"epoch":3,"text":"Use British spelling."}` | The person's [lasting wishes](#lasting-wishes), after `maximus.hello` and when they change |
 
 Result `status` is one of `done`, `denied`, `refused`, `stale`, `cancelled`, `failed`, `unknown`. `unknown` means it may have
@@ -422,6 +477,17 @@ calculator or a shortcut. Otherwise the text went nowhere, and the server clicks
  "target": {"label": "Search", "role": "button"}, "serious": false}
 ```
 
+`now` optionally contains observations made on the device around a completed step. The Mac currently sends
+`text` as two nonnegative occurrence counts before and after typing, and `changed` as a boolean for a field's
+value before and after typing or a key. Both reads must identify the same non-secret control. Field contents
+stay on the device. A field that says it is empty counts as read, so `"text": [0, 0], "changed": false` after a `type` says
+that the keys went out and the field still does not hold the text. That is no proof that nothing shows: an editor that draws
+its own text, as Google Docs does, can keep an empty field for the keys. Look at the picture before typing again. The device
+looks for the text for up to about half a second, and takes other quotes, dashes, spaces and capitals for the same text.
+Missing observations prove nothing. The core strips unknown fields and malformed values,
+and forwards observations only for a step that completed successfully. The server still requires a later
+picture and its usual checks for consequential actions and task completion.
+
 `times` is optional and helps only to see where the time goes. It holds whole milliseconds on the clock of the pictures,
 the same one as their `at`: `came` when the step came to the device, `began` when the core told the app to act, `ended` when
 the app had answered, and `yes` when the person said yes, if they were asked. If they were asked again, it is the yes to the
@@ -433,6 +499,43 @@ by them.
 {"v": 1, "epoch": 3, "id": "a17", "status": "done", "frame": 483,
  "times": {"came": 91250, "yes": 93400, "began": 93412, "ended": 93590}}
 ```
+
+### Simple requests on the device
+
+Some requests need no model: "scroll down" says all of it, and what it does can be undone at once. The app knows a short
+table of such sentences. The core decides whether the step runs on the device, and it passes the same checks as a step from
+the server. This can only make a request faster. Whatever is unclear goes to the server as it always did.
+
+- **What.** Only `scroll` and `key`. The app takes only words that are the whole of a sentence in its table, typed or spoken
+  to the end, and names the step. A scroll goes to the place of the person's own pointer, so the core takes none without
+  knowing that place. The core runs the step only if the real control makes it navigation: not an edit, and nothing that
+  [asks](#what-asks).
+- **When.** The connection is up, the server said `local` true in `maximus.ready` on this connection, no request is open,
+  there is no work, no step waits or runs, the pictures are not paused, and the person has not used the computer for
+  `resume_after_ms`. For spoken words, the only open request is the speech that is ending with these words.
+- **At once or not at all.** The step never waits and never asks. If the person uses the computer, speaks, types or presses
+  Resume before it began, if its control is not read in time, or if the core would turn it down or ask about it, the core
+  sends the words as `maximus.typed` instead, with the `ask` that it gave them, and they are a request like any other from
+  then on. The server never gets a `maximus.result` for such a step, because it did not propose it.
+- **Its request.** The core gives the words an `ask` of their own. While the step is under way, that `ask` does not turn
+  `capture` on, does not count as silence of the server, and the server can do nothing with it: a `maximus.task` or
+  `maximus.action` that names it changes nothing, and such an action ends as `stale` with `no_request`. When the step is
+  `done`, the core settles the `ask` itself. The end of a newer request does not end the step. Stop ends the step like any
+  other, and nothing is sent about it. `waiting` in `maximus.hello` never names it.
+- **Words that were left behind.** If the step was under way when the person asked for something else, and then did not
+  run, its words are not sent any more: they would reach the server after the newer ones. With `unknown` the server is
+  still told.
+- **What the server is told.** After the step, one `maximus.control` with `event` `local`: `text` is what the person said or
+  typed, `action` has `kind` and the fields of that kind, with `display` for a scroll, and `status` is `done` or `unknown`.
+  It asks for nothing and gets no answer. The server tells its model with the next request, so that it knows why the screen
+  moved. With `unknown` the step may have run: the words follow as `maximus.typed`, and the server looks at the screen
+  before it does the same again. The message carries no `ask`. It is not sent again on a new connection.
+- **Spoken words.** An app that recognises the words itself holds back the words of a sentence for as long as they may still
+  become one from its table, and nothing is under way. They leave with the first word that goes another way, or at the
+  end. If the core takes the finished sentence, the last `maximus.words` of that utterance has an empty `text`, as for
+  an utterance without any word, and the core settles the `ask` of that speech. Otherwise the words leave as always. A
+  sentence with `cut` is never taken. If the step then does not run, the words reach the server as `maximus.typed`.
+- A server that leaves `local` out never gets this message, and gets every request as before.
 
 **Taking a step back.** The server is not told that a step waits for the person's yes, which can take as long as they are
 away. If it wants to stop waiting, it sends `maximus.task` with a higher `rev`. The core then drops each step that has
@@ -524,6 +627,72 @@ does not know, such as for a picture that it never had.
 - The app needs only a coarse trace of each picture for this. It stays in memory, and goes as soon as the app stops
   looking at the screen.
 
+### Several displays
+
+- Display 1 is the main display. The app numbers the others from left to right and then from top to bottom. The numbers
+  count until a display comes or goes. After that the app sends a full picture, and a number may mean another display.
+- The pictures show one display at a time: the one with the window in front, or the one that the person's pointer came to
+  rest on, whichever happened last. `maximus.screen` names the display of a picture that is not of display 1, and a full
+  picture goes first for another display.
+- `display` in `maximus.action` names the display that a step is on, and `x` and `y` run across that display. The pictures
+  turn to it before the step and stay there for about three seconds, so that the next ones show what the step did. A step
+  on a display that is gone fails.
+- `maximus.pointer` names the display that the pointer is on, also if the pictures show another one.
+- An app that knows one display only calls it 1 and fails every step on another. A server that knows one display only
+  ignores `maximus.screen`, and takes every picture as display 1.
+
+### A sharp view of a part
+
+A picture of the whole screen is made smaller before it is sent, and small text is lost in it. A sharp view shows one
+part of one display with every pixel that the display has there. It is help for reading only. Everything here is
+optional, and each side works without it.
+
+- The server says that it takes sharp views with `"detail": {"bytes": 98304}` in `maximus.ready`: the most bytes of one
+  view as a JPEG picture. A device sends none to a server that does not say so or says less than 8,192, and never
+  sends more than fits into 16 parts.
+- The device sends a view on the track `maximus.detail`. One message of the runtime holds 16 KiB, so the picture comes
+  in parts of at most 9,000 bytes, in order, at most 16 of them:
+
+  ```json
+  {"v":1,"epoch":3,"detail":12,"part":0,"of":2,"frame":482,"display":1,"x":400,"y":300,"w":200,"h":150,"width":691,"height":335,"look":"k7","data":"<base64>"}
+  {"v":1,"epoch":3,"detail":12,"part":1,"of":2,"data":"<base64>"}
+  ```
+
+  `detail` counts the views of this connection. `frame` is the newest picture that the device sent before, with the
+  number that the server knows it by. `x`, `y`, `w` and `h` are the part in thousandths of `display`, `w` and `h` at
+  most 500. `width` and `height` are its pixels. Only part 0 carries these. `data` is at most 12,000 characters.
+- The device adds a view by itself a moment after each step, around the place of that step. The server can ask for one
+  with the app event `maximus.look`:
+
+  ```json
+  {"v":1,"epoch":3,"look":"k7","display":1,"x":400,"y":300,"w":200,"h":150}
+  ```
+
+  `look` is a name of at most 64 characters, and the view that answers carries it. A device takes it only in the epoch
+  that it has, at most one view every 300 ms, and never answers with an error. A device that does not know it ignores it.
+- The same rules hold as for pictures: no view while the screen may not be seen, none of a hidden app, the own windows
+  of the app are left out, and a view that was taken is not sent once the screen may no longer be seen. The server keeps
+  a view in memory only and deletes it with the pictures.
+- A view does not start, end or change a request, and no place is counted in it. Places stay those of the whole picture.
+  The server shows a view to the model only while the newest picture of that display still looks like it there: no
+  changed area since `frame` touches the part. A view with a part missing, larger than `bytes`, or that is not a JPEG
+  picture is dropped without an answer.
+
+### Numbers about the pictures
+
+For the person to look at, and for nothing else. With each question to the model for a request that has a picture, the
+server may send the app event `maximus.speed`:
+
+```json
+{"v":1,"epoch":3,"pictures":3,"picture_age_ms":180}
+```
+
+`pictures` is how many pictures came in the second before, and `picture_age_ms` how long ago the newest one came. The
+app shows them in its settings as plain numbers, next to the most pictures a second that it sends now: the lower one of
+the person's `live_rate` and the server's `rate`. Nothing starts, ends or changes because of them. An app that does not
+know the event ignores it, and without it the app shows that the age is not known. The server writes the same two
+numbers to its log with each question, and nothing of what a picture shows.
+
 ### Optional additions
 
 Each one may be left out. The server then falls back to what the last column says.
@@ -535,7 +704,7 @@ Each one may be left out. The server then falls back to what the last column say
 | `maximus.words` | `{"v":1,"epoch":3,"utterance":"u4","text":"click this one","final":false,"words":[{"w":"click","at":8010}]}` | Only to a server that said `words`: the device recognises speech itself. `text` is the whole utterance so far | The server turns `mic` into words |
 | `maximus.view` | `{"v":1,"epoch":3,"view":"live"}` | Only to a server that said `live`: after its `maximus.ready`, and each time the pictures start, stop or change their reason. `view` is `live`, `request` or `off` | The server treats pictures as pictures for a request |
 | `maximus.names` | `{"v":1,"epoch":3,"frame":482,"controls":[{"label":"Send","role":"button","x":512,"y":340}]}` | Only to a server that asked for [names](#names-of-the-controls), at some time after a picture. `x` and `y` are the middle of the part that shows, in whole numbers from 0 to 1000 across the display of that picture. `role` is in plain words, as in `target`, and `control` for one that the core does not know | The model sees the picture only |
-| `maximus.hello` | `{"v":1,"epoch":3,"resume":"<from maximus.ready>","waiting":["k3f9-a17"]}` | First, after connecting. `waiting` lists actions the core had not finished, or finished while offline | The server starts with nothing remembered |
+| `maximus.hello` | `{"v":1,"epoch":3,"resume":"<from maximus.ready>","waiting":["k3f9-a17"],"untargeted_type":true}` | First, after connecting. `waiting` lists actions the core had not finished, or finished while offline. `untargeted_type` is true if a `type` may come without `target`; left out by an older device | The server starts with nothing remembered |
 
 The server answers `maximus.hello` with the app event `maximus.ready`:
 
@@ -553,6 +722,7 @@ The server answers `maximus.hello` with the app event `maximus.ready`:
   - `text` in `maximus.words` has at most 8,000 characters. The server does not take a longer one, so the app ends the
     utterance before that and begins another.
   - `words` there has at most 2,000 entries. With more, the server takes `text` and leaves out the times of the words.
+- `detail` is optional. `{"bytes": 98304}` says that the server takes [sharp views](#a-sharp-view-of-a-part) of that size.
 - `names` is optional. `names` true says that the server wants the [names of the controls](#names-of-the-controls) and
   keeps their rules. Anything else means that it does not.
 - `words` is optional. `words` true says that the server takes `maximus.words` from a device that recognises speech itself,
@@ -560,6 +730,22 @@ The server answers `maximus.hello` with the app event `maximus.ready`:
 - `hosted` is optional. A text such as `"models.example.com"` names a service outside the server that gets pictures of the
   screen, for example because the model runs there. `false` says that no picture leaves the server. It counts for this
   connection. The app says it next to the words of `capture`. Without the field, the app does not claim either.
+- `runtime` is optional, and only for whoever looks into a slow session: nothing may depend on it. An object such as
+  `{"semafore": "0.1.1", "rate": 1, "bytes": 262144, "areas": false}` names the runtime of the server, the most pictures
+  a second and the most bytes of one picture that it lets through from a device, and whether it takes only the changed
+  areas of a picture. The app writes it to its log and does not hand it to the core.
+- <a id="which-revisions-run"></a>`revisions` is optional, and only for people who want to know what they talk to:
+  nothing may depend on it. An object such as
+  `{"server": "0.1.0", "revision": "def305f1c2ab", "model": {"name": "holo4", "provider": "models.example.com"}, "check": false, "speech": "nemo: parakeet"}`.
+  - `server` is the version of the server, and `revision` the commit that it was built from, with `+changes` if its
+    source differed from that commit. Without `revision`, the server does not know it.
+  - `model` is the model that proposes actions, and `check` the one that checks them: `name` as its provider knows it,
+    and `provider` in plain words. For a model at an address, that is the name of the host and nothing else of the
+    address: no port, path, name or key. `check` is `false` if there is none.
+  - `speech` names the speech recogniser of the server, or is `false` if it has none.
+  - It never holds a key, a token or a whole address. Together with `runtime` and `hosted`, it is everything that the
+    server says about itself. The app shows it in the About section of its settings, next to its own revisions, and
+    does not hand it to the core. A server without the field is older, and the app says so.
 - `resume` lets a new connection continue the same task for a short time. Treat it like a password: keep it in memory
   and never log it.
 - `voice` is false if the server cannot turn `mic` into words. It counts for this connection. The app then sends no
@@ -583,6 +769,12 @@ The server answers `maximus.hello` with the app event `maximus.ready`:
   and whenever other apps are hidden. An area never shows anything that a full picture would leave out. If the server
   cannot use what it got, it asks as semafore-sdk describes. The app then sends the screen in full, also if nothing has
   changed since. That is a new number for a picture with the same time.
+- If so much changed that areas would be no smaller than a full picture, the app may first send only the areas around
+  the place of the last step and in the window in front, and the rest with the next picture, which follows as soon as the
+  server takes one, also if nothing changes again. Between the two the server's picture is new in those parts and old in
+  the rest. Both have their own number.
+- After a step, and after the person pressed or typed something in another app, the first picture that was taken since
+  does not wait for `rate`. It still waits for what the runtime of the server lets through.
 - After `clear_memory`, and after each `maximus.view` with `live` or `request`, the app sends a new full picture, also if
   nothing has changed on the screen. The server has deleted its pictures by then, or counts only those that come after.
 - `at` is milliseconds on one device clock that never goes backwards. Pictures use the same clock for their capture
@@ -603,7 +795,11 @@ maximus_core *maximus_core_new(const char *settings_json);
 char *maximus_core_handle(maximus_core *core, const char *event_json, uint64_t now_ms); /* returns a JSON array */
 void maximus_string_free(char *s);
 void maximus_core_free(maximus_core *core);
+const char *maximus_core_revision(void); /* such as "0.1.0 (def305f1c2ab)". Not to be freed */
 ```
+
+`maximus_core_revision` names the version of the core and the commit that it was built from, with `+changes` after the
+commit if its source differed from it, so that an app can show what it was built with.
 
 | Event | Fields |
 |---|---|
@@ -617,6 +813,7 @@ void maximus_core_free(maximus_core *core);
 | `user_input` | `source`: `mouse` or `key`. Never sent for the app's own input |
 | `speech` | `state`: `started`, `partial` or `ended`. Always send `started` first. A `partial` alone changes nothing, so one that arrives late does no harm. After `stop`, speech counts as new only after a full second of quiet, so the app sends no `started` before that. Optional `cut` with `ended`: true if the speech broke off and nobody heard its end, which may have been "don't". A message that was asked for before that, or in it, then asks before it goes out |
 | `typed` | `text`: what the person typed to Maximus. Starts or steers a request, as speech does. It is not a takeover |
+| `simple` | `text`: words that the app took for a [simple request](#simple-requests-on-the-device). `action`: the step, with `kind` `scroll` and `dx`, `dy`, or `kind` `key` and `keys`. Optional `spoken`: true if the words are the speech that is ending now, sent before its `ended`. The core begins the step with `check_target` for an `id` that starts with `here-`. If it does not, it takes typed words as `typed`, and does nothing at all for spoken ones |
 | `pointer` | Optional. `display`, `x`, `y`: where the person's own pointer is, also while `capture` is off. Send it when the pointer moves, at most 20 times a second, and when it comes to rest. Leave out `x` and `y` when the place must not be known, such as over a hidden app. The core then forgets the last one. Send that too when a hidden app comes to be under a pointer that does not move |
 | `clear_memory` | none. The person asked Maximus to forget. The core also forgets where the pointer was |
 | `stop`, `resume`, `escape` | none |
@@ -632,7 +829,7 @@ void maximus_core_free(maximus_core *core);
 | `perform` | `id`, `action`. Carry it out now. For `open_app`, `action` also has `bundle` when it is known: open exactly that app |
 | `draw`, `clear` | `action`, or `ids` |
 | `release_all` | none. Let go of every key and button, and abandon the action being carried out, including the rest of a long `type`. Then report `performed` with `ok` false |
-| `approval_show` | `approval`, `digest`, `summary`, `details`: a list of `name` and `value` pairs, and `card`: what the person reads, see [Approvals](#approvals). Optional `not_as_requested`: why a step with `requested` still asks. See [Messages that were asked for](#messages-that-were-asked-for) |
+| `approval_show` | `approval`, `digest`, `summary`, `details`: a list of `name` and `value` pairs, and `card`: what the person reads, see [Approvals](#approvals). Optional `not_as_requested`: why a step with `requested` still asks, which no server here sends. See [Messages that were asked for](#messages-that-were-asked-for) |
 | `approval_hide` | `approval` |
 | `bar` | `state`: `idle`, `listening`, `working`, `review`, `paused`, `offline` or `failed`, and `text` |
 | `capture` | `on`. With `on` true also `view`: `live` or `request`, and what to show while it is on: `text`, and `to` if the app named the place. With `view` `live` also `rate`. `names` true, only while the app should read the [names of the controls](#names-of-the-controls). Optional `why`, only if the person chose `live` and it does not run: `offline`, `not_ready`, `unsupported`, `paused`, `unavailable` or `silent`. With `on` false, `text` then says why nothing is sent. `not_ready` lasts until the server sent `maximus.ready` and the app sent both fields of `screen`. The effect comes again when any of these changes, also with the same `on` |
@@ -722,8 +919,14 @@ server.
 
 ### Messages that were asked for
 
-If the person clearly asked for a message, it goes out without a question. The server then adds this to the step that sends
-it, which is Return, the text with a line break at its end, or a click on Send:
+> **Defined, but not in use.** The core has these rules and tests for them. Today nothing reaches them, so every message
+> asks. The Mac app names nothing in `tells`, so the core answers a step with `requested` with a question and
+> `not_as_requested` `abilities`, whoever sends it. The live server never adds `requested`. Either one alone keeps the path
+> shut. [What would have to be true first](../docs/safety.md#messages-without-a-second-question).
+
+The rest of this section says how it is meant to work. If the person clearly asked for a message, it goes out without a
+question. The server then adds this to the step that sends it, which is Return, the text with a line break at its end, or a
+click on Send:
 
 ```json
 {"requested": {"to": "Mom", "text": "Hi"}}
@@ -871,11 +1074,14 @@ the latest `check_target`.
   `digest` covers them.
 - With more than 50 `names`, or one that is not text, every step on the control counts as consequential. The first 50 are
   judged all the same.
-- `check_target` has no `x` and `y` for `type` and `key`. Read the control that has the keyboard focus.
+- `check_target` has no `x` and `y` for `type` and `key`. Read the control that has the keyboard focus. Its `target` is null for
+  `key`. For a `type` without one it is there with empty texts, and means that text is coming: if nothing has the keyboard yet,
+  look again for a moment.
 - `role` is the control's fixed role, such as `AXButton` or `button`. Never send a description that a web page can write,
   such as `AXRoleDescription`.
-- A control that was found without `secure` counts as secure, except a row, a tab, a cell or an icon of the Dock. Such a one
-  cannot hide what is typed. If it has no name either, every step on it asks.
+- A control that was found without `secure` counts as secure, except a row, a tab, a cell or an icon of the Dock, and what
+  the Dock (`com.apple.dock`) and Stage Manager (`com.apple.WindowManager`) show with a role that is no field, such as a
+  button, a group or an image. Such a one cannot hide what is typed. If it has no name either, every step on it asks.
 - A click on the Dock beside its icons does nothing, so it ends as `stale` with `target_changed`.
 - Show the `card` of an approval: its `sentence`, such as `Send “Hi” to Mom in WhatsApp?`, and its `lines`, at most three pairs of
   `name` and `value`. It names whatever goes out, to whom and for how much, but only what is certain: the field was read, and nothing else is in it that the step would send or run as well. Whatever is not certain is said to be so in a line `Not certain`. It is part of what the

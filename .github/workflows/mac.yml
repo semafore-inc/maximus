@@ -2,9 +2,9 @@ name: mac
 
 on:
   push:
-    paths: [mac/**, core/**, contract/**, .github/workflows/mac.yml]
+    paths: [mac/**, core/**, contract/**, server/src/**, server/requirements.lock, start.sh, .github/workflows/mac.yml]
   pull_request:
-    paths: [mac/**, core/**, contract/**, .github/workflows/mac.yml]
+    paths: [mac/**, core/**, contract/**, server/src/**, server/requirements.lock, start.sh, .github/workflows/mac.yml]
 
 permissions:
   contents: read
@@ -20,7 +20,7 @@ defaults:
 jobs:
   check:
     runs-on: macos-26
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -32,8 +32,8 @@ jobs:
       # The tests use fakes only. Nothing here sees a screen, opens a microphone or sends input.
       - name: Test
         run: swift test
-      # Only here: it needs a Mac that nobody uses, see the test.
-      - name: Test how macOS keeps a key
-        run: python3 scripts/tests/test_own_key.py
+      # Some of these run only here: they need a Mac that nobody uses.
+      - name: Test the scripts, start.sh too
+        run: python3 -m unittest discover scripts/tests
       - name: Make the app, unsigned
         run: scripts/make-app.sh

@@ -4,6 +4,8 @@
 identifier="inc.semafore.maximus"
 updater="Contents/Frameworks/Sparkle.framework"
 
+. "$here/scripts/release/server.sh"
+
 # The client library is part of the program itself, and its name stays in there. This only reads the program: running it
 # next to the keys would give what others wrote a chance to take them.
 has_connection() { # <app>
@@ -25,6 +27,7 @@ sign_one() { # <options...> <part>
 sign_parts() { # <app> <options for all...>
   target="$1"
   shift
+  sign_server "$target" "$@"
   sign_one "$@" "$target/$updater/Versions/B/Autoupdate"
   sign_one "$@" "$target/$updater/Versions/B/Updater.app"
   sign_one "$@" "$target/$updater"
@@ -61,10 +64,14 @@ check_parts() {
 Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle
 Contents/Frameworks/Sparkle.framework/Versions/B/Updater.app/Contents/MacOS/Updater
 Contents/MacOS/Maximus"
-  [ "$found" = "$known" ] || fail "the app must hold these programs:
+  others="$(printf '%s\n' "$found" | grep -Ev "$server_parts")" || others=""
+  [ "$others" = "$known" ] || fail "besides its server, the app must hold these programs:
 $known
 but it holds:
-$found"
+$others"
+  for kind in arm64 x86_64; do
+    [ -x "$1/$servers/$kind/bin/python3.13" ] || fail "the server for $kind is missing from the app"
+  done
 }
 
 prepare_release() { # <app>

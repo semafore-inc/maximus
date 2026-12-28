@@ -17,7 +17,7 @@ from maximus_server.testing.virtual import run_virtual
 from .conditions import CONDITIONS
 from .play import Try, play
 from .requests import REQUESTS, STOPPED
-from .results import compared, ranges, sooner, table
+from .results import compared, ranges, sooner, table, waited
 
 FORMAT = 2
 TRIES = 30  #: Of each request.
@@ -25,9 +25,11 @@ TRIES = 30  #: Of each request.
 STOPS = 3
 
 
-def run(names: Sequence[str], tries: int, voice_hold: float = 0.0) -> dict[str, list[Try]]:
+def run(
+    names: Sequence[str], tries: int, voice_hold: float = 0.0, full_stops: bool = False
+) -> dict[str, list[Try]]:
     """Every request ``tries`` times under each of these conditions."""
-    held = {name: replace(CONDITIONS[name], voice_hold=voice_hold) for name in names}
+    held = {name: replace(CONDITIONS[name], voice_hold=voice_hold, full_stops=full_stops) for name in names}
     return {
         name: [
             run_virtual(play(request, held[name], seed, name))
@@ -38,13 +40,18 @@ def run(names: Sequence[str], tries: int, voice_hold: float = 0.0) -> dict[str, 
     }
 
 
+def after_stop(groups: Mapping[str, Sequence[Try]]) -> int:
+    """How many steps ran after the end of the word "stop". One is too many, whatever else went well."""
+    return sum(one.after_stop for group in groups.values() for one in group)
+
+
 def _kept(path: Path) -> dict[str, list[Try]]:
     kept = json.loads(path.read_text())
     if kept.get("format") != FORMAT:
         raise SystemExit(f"{path} was written by another version of this benchmark")
     groups: dict[str, list[Try]] = {}
     for one in kept["tries"]:
-        how = Try(**{**one, "react_ms": tuple(one["react_ms"])})
+        how = Try(**{**one, "react_ms": tuple(one["react_ms"]), "waited": tuple(one.get("waited", ()))})
         groups.setdefault(how.conditions, []).append(how)
     return groups
 
@@ -65,14 +72,22 @@ def main(argv: Sequence[str] | None = None) -> None:
         "--voice-hold", type=float, default=0.0, metavar="S",
         help="the made-up device holds a step for so many seconds after a new voice began",
     )  # fmt: skip
+    parser.add_argument(
+        "--full-stops", action="store_true",
+        help="the made-up recogniser writes a full stop after each sentence, so the device ends it sooner",
+    )  # fmt: skip
     args = parser.parse_args(argv)
     before = _kept(args.against) if args.against else None
-    groups = run(args.only or list(CONDITIONS), max(1, args.tries), max(0.0, args.voice_hold))
-    print(f"{table(groups)}\n\n{ranges(groups)}")
+    groups = run(
+        args.only or list(CONDITIONS), max(1, args.tries), max(0.0, args.voice_hold), args.full_stops
+    )
+    print(f"{table(groups)}\n\n{ranges(groups)}\n\n{waited(groups)}")
     if before is not None:
         print(f"\n{compared(before, groups)}\n\n{sooner(before, groups)}")
     if args.out is not None:
         _keep(args.out, groups)
+    if late := after_stop(groups):
+        raise SystemExit(f"{late} step(s) ran after the person had said “stop”. None may.")
 
 
 if __name__ == "__main__":

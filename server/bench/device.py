@@ -136,6 +136,8 @@ class Device:
 
     def on_event(self, topic: str, data: dict[str, Any]) -> None:
         """What the session sends."""
+        if topic in (m.SPEED, m.LOOK):
+            return  # numbers for the person and a wish for a sharp view: they belong to no request
         if data.get("ask", 0) < self._opened:
             self.unasked += topic != m.SAY and data.get("state") not in ("done", "failed", "ignored")
             if topic == m.ACTION:

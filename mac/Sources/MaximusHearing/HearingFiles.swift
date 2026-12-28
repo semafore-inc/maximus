@@ -33,7 +33,7 @@ struct HearingFiles: Sendable {
     }
 
     /// Foundation wraps what the system said, sometimes more than once.
-    private static func isGone(_ error: any Error) -> Bool {
+    static func isGone(_ error: any Error) -> Bool {
         let all = sequence(first: error as NSError) { $0.userInfo[NSUnderlyingErrorKey] as? NSError }
         return all.contains { error in
             switch error.domain {
@@ -51,12 +51,15 @@ struct HearingFiles: Sendable {
         }
     }
 
-    static func digest(ofCodeIn release: URL) throws -> String {
+    static func digest(ofCodeIn release: URL) throws -> String { try digest(of: ["bin", "lib"], in: release) }
+
+    /// Of the names and all that is in these folders.
+    static func digest(of parts: [String], in folder: URL) throws -> String {
         var all = SHA256()
-        for part in ["bin", "lib"] {
+        for part in parts {
             let files = FileManager.default
-            for name in try files.subpathsOfDirectory(atPath: release.appending(path: part).path).sorted() {
-                let file = release.appending(path: "\(part)/\(name)")
+            for name in try files.subpathsOfDirectory(atPath: folder.appending(path: part).path).sorted() {
+                let file = folder.appending(path: "\(part)/\(name)")
                 let kind = try files.attributesOfItem(atPath: file.path)[.type] as? FileAttributeType
                 if kind == .typeDirectory { continue }
                 let holds = kind == .typeSymbolicLink ? "-> " + (try files.destinationOfSymbolicLink(atPath: file.path)) : try digest(of: file)

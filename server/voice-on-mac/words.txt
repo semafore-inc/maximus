@@ -1,0 +1,13 @@
+# Words that the second model may expect, one in each line, 50 at most. Only qwen uses them. Fewer are better: a long
+# list makes a model hear these words where nobody said them. A words.txt in ~/.local/share/maximus/voice counts instead.
+Maximus
+Claude Code
+GitHub
+PostgreSQL
+Kubernetes
+Figma
+Notion
+Slack
+Spotify
+VS Code
+Xcode

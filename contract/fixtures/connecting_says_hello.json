@@ -14,7 +14,8 @@
      "track": "maximus.hello",
      "payload": {
       "epoch": 1,
-      "waiting": []
+      "waiting": [],
+      "untargeted_type": true
      }
     }
    ],

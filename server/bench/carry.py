@@ -40,12 +40,13 @@ FIELDS = ("Price", "Phone")
 SERVICE = "openrouter"
 MODEL_FILE = Path(__file__).parent.parent / "deploy" / "models" / "inkling-2-small.json"
 
-#: How many earlier pictures stay. The server as it is keeps 3.
+#: How many earlier pictures stay. The server as it is keeps 1. "keeps 3" is how it was before December 2026.
 #: What it needs of the others, the model writes down.
 WAYS: Mapping[str, Options] = {
-    "all": Options(keep_pictures=99, max_pictures=99),
-    "keeps 3": Options(),
+    "all": Options(keep_pictures=99, max_pictures=99, keep_answers=99),
+    "keeps 3": Options(keep_pictures=3, keep_words=False, history_step=0),
     "keeps 1": Options(keep_pictures=1),
+    "keeps none": Options(keep_pictures=0),
 }
 
 

@@ -353,7 +353,7 @@ import Testing
         desk.model.submitField()
         #expect(desk.links[0].asked == ["Open the garden page"] && desk.model.fieldText.isEmpty)
         #expect(desk.model.missing == .permission(.accessibility, wasAllowed: wasAllowed))
-        let words = desk.model.missing?.words(for: "Maximus Try") ?? ""
+        let words = desk.model.missing?.words(for: "Maximus Two") ?? ""
         #expect(words.contains("cannot click and type") && !words.contains("nothing was sent"))
         #expect(words.contains("press the minus button") == wasAllowed)
         desk.model.clearMissing()
@@ -412,7 +412,7 @@ import Testing
         desk.model.submitField()
         #expect(desk.links[0].asked.isEmpty && !desk.model.session.isBusy)
         #expect(desk.model.missing == .permission(.screen, wasAllowed: wasAllowed))
-        #expect(desk.model.missing?.words(for: "Maximus Try").contains("select “Maximus Try” in the list, press the minus button") == wasAllowed)
+        #expect(desk.model.missing?.words(for: "Maximus Two").contains("select “Maximus Two” in the list, press the minus button") == wasAllowed)
         #expect(desk.model.fieldText == "Open the garden page", "it can be sent later")
         var opened: [Permission] = []
         desk.model.onOpenPermission = { opened.append($0) }

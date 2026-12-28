@@ -183,6 +183,17 @@ def test_two_people_never_share_what_the_model_server_remembers():
     assert salt(model, named[0]) != salt(model, named[1])
 
 
+def test_a_session_keeps_its_salt_when_its_conversation_begins_anew():
+    """Or else the model server would read even the rules anew each time."""
+    model = SaltedVllm("m", "http://127.0.0.1:1/v1")
+    mine, other = Conversation.begin("rules"), Conversation.begin("rules")
+    said = salt(model, mine.add("user", "typed: open", Picture(1, "image/png", b"one")))
+    assert said == salt(model, mine.add("user", "So far: opened it", Picture(9, "image/png", b"nine")))
+    assert said != salt(model, other.add("user", "typed: open", Picture(1, "image/png", b"one")))
+    assert said != salt(SaltedVllm("m", "http://127.0.0.1:1/v1"), mine)
+    assert mine.key not in said
+
+
 @pytest.mark.parametrize("how", [ask, ask_for_a_pattern, SaltedVllm.warm])
 def test_every_question_has_the_salt(how):
     model = SaltedVllm("m", "http://127.0.0.1:1/v1")

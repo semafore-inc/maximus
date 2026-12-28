@@ -3,7 +3,7 @@ import MaximusKit
 
 /// Finds an app by its name, in the usual folders only. A name is never treated as a path.
 enum InstalledApps {
-    static let folders = ["/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities"]
+    static let folders = [FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Applications").path, "/Applications", "/System/Applications", "/System/Applications/Utilities", "/Applications/Utilities"]
 
     /// Read-only parts of macOS. Not all of /System: the person's own files can be reached under it too.
     private static let system = ["/System/Applications/", "/System/Cryptexes/", "/System/Volumes/Preboot/Cryptexes/"]
@@ -15,7 +15,9 @@ enum InstalledApps {
     }
 
     static func find(_ name: String, in folders: [String] = folders) -> Found? {
-        let wanted = name.trimmingCharacters(in: .whitespaces).lowercased()
+        let supplied = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let aliases = ["chrome": "google chrome", "vscode": "visual studio code", "vs code": "visual studio code"]
+        let wanted = supplied.hasSuffix(".app") ? String(supplied.dropLast(4)) : supplied
         guard !wanted.isEmpty, !wanted.contains("/"), !wanted.hasPrefix(".") else { return nil }
         for folder in folders {
             let apps = (try? FileManager.default.contentsOfDirectory(atPath: folder)) ?? []
@@ -24,6 +26,7 @@ enum InstalledApps {
                 return app(at: URL(fileURLWithPath: folder).appendingPathComponent(match), folders)
             }
         }
+        if let canonical = aliases[wanted] { return find(canonical, in: folders) }
         return nil
     }
 

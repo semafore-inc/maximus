@@ -4,6 +4,7 @@ from pathlib import Path
 import pytest
 
 from maximus_hosting.config import Hosting
+from maximus_hosting.server import _options
 from maximus_server.settings import BadSettings
 
 BASE = {"MAXIMUS_ENTRY": "semafore", "MAXIMUS_HOSTED_MODEL": "demo"}
@@ -58,6 +59,15 @@ def test_recording_that_is_off_is_fine():
 def test_no_secret_is_shown():
     hosting = Hosting.from_env({**BASE, "MAXIMUS_ENTRY": "token", "MAXIMUS_TOKEN": "t" * 32})
     assert "ttt" not in repr(hosting)
+
+
+def test_the_model_judges_doubtful_steps_only_if_that_is_switched_on():
+    name = "MAXIMUS_ASK_ABOUT_INTENT"
+    for text, on in (("", False), ("no", False), ("yes", True)):
+        assert _options(Hosting.from_env({**BASE, name: text})).ask_about_intent is on
+        assert _options(Hosting.from_env({**SERVED, "MAXIMUS_MODEL_KEY": "k", name: text})).ask_about_intent is on
+    with pytest.raises(BadSettings, match=name):
+        Hosting.from_env({**BASE, name: "sometimes"})
 
 
 def test_the_model_is_one_setting(tmp_path):

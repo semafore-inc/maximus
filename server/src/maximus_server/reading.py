@@ -64,6 +64,7 @@ class Reader(Feed):
 
     def _somebody_speaks(self) -> None:
         """The words come in a moment. Until then, there is time to read."""
+        self._look_at_pointer()
         self._read_until = self._now() + self.options.read_ahead_for
         self._next_read = min(self._next_read, self._now())
         self._read_ahead()

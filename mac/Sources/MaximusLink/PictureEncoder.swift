@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import MaximusKit
 
 /// What the next picture is compared with: the last one that was handed over.
 public struct PictureBasis: Sendable {
@@ -14,10 +15,13 @@ public struct EncodedPicture: Sendable {
     public let content: WirePicture
     /// For the picture after this one. Nothing if that has to be a full one.
     let basis: PictureBasis?
+    /// These areas hold only the part that matters most. The rest has changed too, and has to follow.
+    public let isPartial: Bool
 
-    public init(_ content: WirePicture, basis: PictureBasis? = nil) {
+    public init(_ content: WirePicture, basis: PictureBasis? = nil, isPartial: Bool = false) {
         self.content = content
         self.basis = basis
+        self.isPartial = isPartial
     }
 }
 
@@ -30,6 +34,8 @@ public struct PictureOrder: Sendable {
     public var isFollowed = false
     /// Only what changed since then is needed. Without it, the picture has to be a full one.
     public var basis: PictureBasis?
+    /// If too much changed for areas, what changed in these parts goes first, and the rest with the next picture.
+    public var focus: [ScreenPart] = []
 
     public init(maxBytes: Int) { self.maxBytes = maxBytes }
 }
@@ -62,6 +68,7 @@ public struct PictureOrder: Sendable {
         if order.isFollowed, let basis = order.basis, let areas = areas(of: picture, pixels, since: basis, order.maxBytes) {
             return EncodedPicture(.areas(areas), basis: PictureBasis(pixels: pixels, wholeBytes: basis.wholeBytes))
         }
+        if order.isFollowed, let basis = order.basis, let first = focused(picture, pixels, since: basis, order) { return first }
         guard let whole = whole(picture, maxBytes: order.maxBytes) else { return nil }
         // Areas could not be laid on a picture that was made smaller to fit.
         guard order.isFollowed, !whole.isSmaller else { return EncodedPicture(.still(whole.data)) }
@@ -70,11 +77,38 @@ public struct PictureOrder: Sendable {
             basis: PictureBasis(pixels: pixels, wholeBytes: whole.data.count))
     }
 
+    /// A part that is larger than this share of the picture saves too little to be worth a picture of its own.
+    nonisolated static let mostFocus = 0.5
+
+    /// Too much changed for areas, and a full picture takes long to make and to send. What changed where it matters goes
+    /// first. The server then has a picture in which the rest is still old, until the next one brings it.
+    ///
+    /// - Returns: nothing if nothing changed there, or if it would save little.
+    nonisolated private static func focused(
+        _ picture: CGImage, _ pixels: Pixels, since basis: PictureBasis, _ order: PictureOrder
+    ) -> EncodedPicture? {
+        let parts = order.focus.compactMap { PixelArea($0, in: pixels) }
+        guard !parts.isEmpty, let changes = pixels.allChanges(since: basis.pixels) else { return nil }
+        let first = Pixels.joined(parts.prefix(Pixels.mostAreas).flatMap { part in changes.compactMap { $0.intersection(part) } })
+        let share = Double(first.reduce(0) { $0 + $1.pixels }) / Double(pixels.width * pixels.height)
+        guard !first.isEmpty, share <= mostFocus, let areas = encoded(first, of: picture, basis, order.maxBytes),
+            let patched = basis.pixels.patched(with: pixels, in: first)
+        else { return nil }
+        let isAll = pixels.allChanges(since: patched)?.isEmpty ?? false
+        return EncodedPicture(.areas(areas), basis: PictureBasis(pixels: patched, wholeBytes: basis.wholeBytes), isPartial: !isAll)
+    }
+
     /// Nothing if a full picture is better.
     nonisolated private static func areas(
         of picture: CGImage, _ pixels: Pixels, since basis: PictureBasis, _ maxBytes: Int
     ) -> [PictureArea]? {
         guard let changes = pixels.changes(since: basis.pixels) else { return nil }
+        return encoded(changes, of: picture, basis, maxBytes)
+    }
+
+    nonisolated private static func encoded(
+        _ changes: [PixelArea], of picture: CGImage, _ basis: PictureBasis, _ maxBytes: Int
+    ) -> [PictureArea]? {
         let most = min(Double(maxBytes), clearlySmaller * Double(basis.wholeBytes))
         var areas: [PictureArea] = []
         var bytes = 0

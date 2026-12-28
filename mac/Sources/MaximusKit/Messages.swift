@@ -186,6 +186,17 @@ public struct ControlIdentity: Hashable, @unchecked Sendable {
 }
 
 /// What the app read just before an action: the control, and what an approval should say about it.
+public struct ScrollReading: Sendable, Hashable {
+    public var identity: ControlIdentity
+    public var vertical: Double?
+    public var horizontal: Double?
+    public init(identity: ControlIdentity, vertical: Double? = nil, horizontal: Double? = nil) {
+        self.identity = identity
+        self.vertical = vertical
+        self.horizontal = horizontal
+    }
+}
+
 public struct ControlReading: Sendable, Hashable {
     public var at: Place
     /// Where a drag would end.
@@ -196,6 +207,13 @@ public struct ControlReading: Sendable, Hashable {
     public var browserUI: Bool?
     /// What the control holds now. Never read from a field that hides what is typed.
     public var value: String?
+    /// The field said that it holds nothing. `value` alone does not tell that from a field that did not answer. Never told to
+    /// the core.
+    public var isEmptyField = false
+    /// A checkbox or radio button state, never its label or content.
+    public var state: String?
+    /// Normalized scrollbar positions and the identity of their scroll area. Kept on the device.
+    public var scroll: ScrollReading?
     /// Where the app is that would open. Kept here so that exactly this one opens; the core is told its bundle.
     public var appURL: URL?
     /// The very control, and the one at the end of a drag.
@@ -238,7 +256,7 @@ public struct ControlReading: Sendable, Hashable {
     /// What a card can show. The rest makes no other card.
     var shown: ControlReading {
         var reading = self
-        reading.around = nil
+        (reading.around, reading.isEmptyField) = (nil, false)
         return reading
     }
 
@@ -246,6 +264,7 @@ public struct ControlReading: Sendable, Hashable {
     var withoutWindow: ControlReading {
         var reading = self
         (reading.window, reading.value, reading.context, reading.around, reading.isIncomplete, reading.field) = (nil, nil, [], nil, true, nil)
+        reading.isEmptyField = false
         return reading
     }
 

@@ -33,6 +33,11 @@ class _End(NamedTuple):
 class Announcer:
     """The part of a session that sends ``maximus.task`` and ``maximus.say``."""
 
+    @property
+    def _bar_mode(self) -> str | None:
+        """The mode for the bar, if the request is not one to be carried out. ``guiding.py`` knows it."""
+        return None
+
     def __init__(self, runtime: Runtime, options: Options | None, epoch: int) -> None:
         self.runtime = runtime
         self.options = options or Options()
@@ -123,7 +128,8 @@ class Announcer:
         if ask is None:  # nothing certain, but the device takes no news without a number
             self._asks.accept(task.utterances)
             ask = self._asks.closing if closes else self._asks.current
-        message = m.task_message(self.epoch, task.id, task.rev, task.state, task.title, ask)
+        mode = self._bar_mode if self.task is task else None
+        message = m.task_message(self.epoch, task.id, task.rev, task.state, task.title, ask, mode=mode)
         state = self._way_out.send_task(message, publish)
         if self.task is task and state != task.state:
             self.task = task = replace(task, state=state)

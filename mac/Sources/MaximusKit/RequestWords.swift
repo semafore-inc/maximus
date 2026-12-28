@@ -11,8 +11,15 @@ struct RequestWords {
         before = (words, ask)
         ask = next
     }
+    /// The steps of this request. They stay after its end, until the person asks for something else.
+    var trail = Trail()
+
     /// - Parameter goesOn: Maximus still works on what was said before, so this only adds to it.
-    mutating func add(_ text: String, goesOn: Bool) { words = goesOn && !words.isEmpty ? "\(words). \(text)" : text }
+    mutating func add(_ text: String, goesOn: Bool) {
+        let adds = goesOn && !words.isEmpty
+        if !adds { trail = Trail() }
+        words = adds ? "\(words). \(text)" : text
+    }
     /// It was not meant for Maximus.
     mutating func ignored(_ number: Int?) { if number == ask { (words, ask) = before } }
     mutating func end() { words = "" }

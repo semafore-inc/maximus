@@ -16,6 +16,9 @@ public struct CapturedFrame: Sendable {
     public let takenAt: UInt64?
     /// It was taken before the last step ended, and only came after that. So it does not show what the step did.
     public var isLate = false
+    /// The parts of the display that matter most, the most important first: around what the last step did, and the window in
+    /// front. They only decide what goes first. Nothing is left out for good.
+    public var focus: [ScreenPart] = []
     /// To tell later whether a spot still looks the same. Without it, the main thread has to make one.
     public let sketch: ScreenSketch?
     public init(
@@ -28,6 +31,21 @@ public struct CapturedFrame: Sendable {
         self.isFull = isFull
         self.takenAt = takenAt
         self.sketch = sketch
+    }
+}
+
+/// A sharp view of a part of one display, with every pixel that the display has there. Like a picture, it is already
+/// without hidden apps and Maximus's own windows.
+public struct CapturedDetail: Sendable {
+    public let image: CGImage
+    public let display: Int
+    public let part: ScreenPart
+    /// The app's number of the newest picture when this was taken.
+    public let frame: Int
+    /// The name of the server's question, if it asked.
+    public let look: String?
+    public init(image: CGImage, display: Int, part: ScreenPart, frame: Int, look: String?) {
+        (self.image, self.display, self.part, self.frame, self.look) = (image, display, part, frame, look)
     }
 }
 
@@ -53,9 +71,17 @@ public struct CaptureFailure: Equatable, Sendable {
     var onMissing: (() -> Void)? { get set }
     func start()
     func stop()
+    /// A step is about to be carried out on this display. Whoever can show only one display at a time turns to it.
+    func show(display: Int)
+    /// A sharp view of a part of a display, as it is now. Nothing if there is none: the pictures are off or show another
+    /// display, or something that must not be seen could be in it.
+    func detail(of part: ScreenPart, display: Int, reply: @escaping @MainActor (CGImage?) -> Void)
 }
 
 extension ScreenCapturing {
+    public func show(display: Int) {}
+    public func detail(of part: ScreenPart, display: Int, reply: @escaping @MainActor (CGImage?) -> Void) { reply(nil) }
+
     /// For one that gives every picture it takes.
     public var onMissing: (() -> Void)? {
         get { nil }
@@ -80,9 +106,10 @@ extension ScreenCapturing {
 /// Says how a step ended, and from when a picture can show what it did, on the device's clock: when its last input was sent, or
 /// just before the last key went down. Without a time, it ended just now.
 public struct StepReply: Sendable {
-    private let tell: @MainActor (Outcome, UInt64?) -> Void
-    public init(_ tell: @escaping @MainActor (Outcome, UInt64?) -> Void) { self.tell = tell }
-    @MainActor public func callAsFunction(_ outcome: Outcome, at ms: UInt64? = nil) { tell(outcome, ms) }
+    private let tell: @MainActor (Outcome, UInt64?, JSONValue?) -> Void
+    public init(_ tell: @escaping @MainActor (Outcome, UInt64?) -> Void) { self.tell = { outcome, ms, _ in tell(outcome, ms) } }
+    public init(observing tell: @escaping @MainActor (Outcome, UInt64?, JSONValue?) -> Void) { self.tell = tell }
+    @MainActor public func callAsFunction(_ outcome: Outcome, at ms: UInt64? = nil, facts: JSONValue? = nil) { tell(outcome, ms, facts) }
 }
 
 @MainActor public protocol InputPerforming: AnyObject {
@@ -103,6 +130,10 @@ public enum ServerEvent: Sendable, Equatable {
     case say(JSONValue)
     /// The newest picture that the server has seen, by the app's own number.
     case seen(JSONValue)
+    /// Numbers about the pictures, for the person to look at.
+    case speed(JSONValue)
+    /// The server asks for a sharp view of a part of the screen.
+    case look(JSONValue)
     /// `sentence` is the server's number for what the words belong to.
     case speech(SpeechState, text: String, sentence: UInt64? = nil)
     /// Nothing more comes for this sentence. `isCut`: its end was not understood.
@@ -134,6 +165,8 @@ public enum Need: Sendable, Equatable {
     func stopConnecting()
     func send(track: String, payload: JSONValue)
     func send(_ frame: CapturedFrame)
+    /// Only a server that said so takes it. Like a picture, it can be dropped until it has left.
+    func send(_ detail: CapturedDetail)
     func send(samples: [Float])
     /// What waits to be sent and is not under way yet must never leave. Once it returns, nothing from before may be handed
     /// on.
@@ -145,6 +178,9 @@ public enum Need: Sendable, Equatable {
     func screen(isAway: Bool)
     /// The most pictures a second from now on, if there is a limit.
     func pace(_ rate: Int?)
+    /// The person or a step did something at this moment on the device's clock. The first picture that was taken since
+    /// shows what came of it, and should not wait for the pace of the live view.
+    func fresh(from ms: UInt64)
 }
 
 extension ServerLink {
@@ -152,6 +188,8 @@ extension ServerLink {
     public func need(_ need: Need) {}
     public func screen(isAway: Bool) {}
     public func pace(_ rate: Int?) {}
+    public func fresh(from ms: UInt64) {}
+    public func send(_ detail: CapturedDetail) {}
     public func rest() { disconnect() }
     public func stopConnecting() {}
 }

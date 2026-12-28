@@ -17,7 +17,8 @@ from .checker import GOAL, UNSURE, Verdict
 from .models import ModelError
 from .prompt import quoted
 from .runtime import Publish
-from .state import State
+from .seeing import Frame
+from .settling import Settler
 from .tasks import Step, describe, may_have_sent, told
 from .trying import FIELD_UNKNOWN, but_first, is_text_for_a_button, what_it_hit, what_was_there
 
@@ -36,8 +37,11 @@ def _listed(parts: list[str]) -> str:
     return f"{', '.join(most)} and {last}" if most else last
 
 
-class Prover(State):
-    """Checks steps and requests. :class:`~maximus_server.work.Worker` adds the questions to the model."""
+class Prover(Settler):
+    """Checks steps and requests. A step that facts settle is not asked about, see ``settling.py``.
+
+    :class:`~maximus_server.work.Worker` adds the questions to the model.
+    """
 
     def _poke(self) -> None:
         """Wakes the work, or starts it."""
@@ -78,6 +82,17 @@ class Prover(State):
                 ": nothing was done, because nobody knows yet whether the text before it is in the right "
                 "field. Look in the picture where that text is, and then decide again"
             )
+        elif step.status == "failed" and reason == "app_not_found":
+            note += (
+                ": the application was not found under that name. Use its full installed name, "
+                "or find it in the application launcher. Do not repeat the same app name"
+            )
+        elif step.status == "stale" and reason == "target_not_found" and step.action.kind == "type":
+            note += (
+                ": nothing was typed because no focused control could be read. Click the intended "
+                "text field, wait for focus and a fresh picture, then type. Do not repeat typing "
+                "without establishing focus"
+            )
         elif step.status == "stale":
             missed = reason is None or reason.startswith("target_")
             why = "that control was not at that place" if missed else "the screen had changed"
@@ -114,6 +129,7 @@ class Prover(State):
         now = self._now()
         wait = max((s.ended + self.options.proof - now for s in self._not_shown()), default=0.0)
         soon = max(self._until_seen(now), 0.0 if goal else self._until_worth_a_look(done, now))
+        soon = max(soon, self._until_listed(done), self._until_it_moves(done))
         return done, goal, max(0.0, wait if goal else soon, self._until_newer())
 
     def _until_worth_a_look(self, steps: list[Step], now: float) -> float:
@@ -138,6 +154,9 @@ class Prover(State):
             self._looking.cancel()
 
     def _maybe_check(self) -> None:
+        if self._settle_from_facts():
+            self._pin()
+            self._poke()
         if not self._checking and self._next_check() is not None:
             self._checking = True
             self._watch_check()
@@ -177,6 +196,10 @@ class Prover(State):
             if todo[2] > 0:
                 await asyncio.sleep(min(todo[2], 0.05))
                 continue
+            if self._settle_from_facts({step.id for step in todo[0]}):
+                self._pin()
+                self._poke()
+                continue
             await self._check_now(turn, todo[0], todo[1], publish)
         if turn == self._turns:
             self._checking = False
@@ -187,6 +210,8 @@ class Prover(State):
         Raises :class:`ModelError` if it could not be asked.
         """
         after = self.frames.latest
+        plan = self.task.plan if self.task is not None and self._checkpoint else None
+        goal_request = plan.current if plan is not None and plan.current is not None else self._request()
         mine = [s for s in self._mine() if not s.action.draws]
         ran = self._that_ran(mine)
         first = ran[0].frame if goal and ran else (steps[0].frame if steps else 0)
@@ -204,14 +229,14 @@ class Prover(State):
                     return await self._checker.look(
                         start or after,
                         after,
-                        self._request(),
+                        goal_request,
                         self._told_person(),
                         wishes=self._wishes,
                         seconds=self.options.check,
                     )
                 if before is None:
                     return {}
-                goal_text = self._request() if proof else None
+                goal_text = goal_request if proof else None
                 left = [self.frames.get(n) for n in self._left_apps]
                 return await self._checker.check(
                     before,
@@ -240,7 +265,8 @@ class Prover(State):
         # Then the whole request is not checked. A picture may come meanwhile.
         waited = bool(self._not_shown())
         saw = self.frames.seen
-        self._looked_at = frozenset(s.id for s in steps), self.frames.latest
+        latest, self._checks_goal = self.frames.latest, goal
+        self._looked_at = frozenset(s.id for s in steps), latest
         if goal and finishing is not None and not waited:
             self._tell_early(finishing, publish)
         looking = self._looking = asyncio.ensure_future(self._verdicts(steps, goal))
@@ -262,8 +288,9 @@ class Prover(State):
         self._checks_alone += 1
         if turn != self._turns or self.task is None or self.task.id != task.id:
             return
+        self._tally = replace(self._tally, questions=self._tally.questions + 1)
         for step in steps:
-            self._judge_step(step, (found or {}).get(step.short, UNSURE), saw)
+            self._judge_by_model(step, (found or {}).get(step.short, UNSURE), saw, latest)
         if failed is not None:
             await self._not_checked(failed, publish)
             return
@@ -286,6 +313,8 @@ class Prover(State):
         Only if all that is known speaks for it: every step ran, the screen changed after them, and no check
         has said no. That something was sent is never said before the check.
         """
+        if self._checkpoint:
+            return
         mine = [s for s in self._mine() if not s.action.draws]
         ran = bool(mine) and all(s.status == "done" and s.verdict in (None, "yes") for s in mine)
         sent = any(may_have_sent(s.action, [t.action for t in mine if t.sent > s.sent]) for s in mine)
@@ -324,7 +353,20 @@ class Prover(State):
         last = self._finishing.shown if self._finishing is not None else ""
         return (*self._said, *drawn, *((last,) if last else ()))
 
-    def _judge_step(self, step: Step, verdict: Verdict, saw: int) -> None:
+    def _judge_by_model(self, step: Step, verdict: Verdict, saw: int, picture: Frame | None) -> None:
+        """Takes what the model says of a step, unless facts have settled it meanwhile."""
+        now = self.steps.get(step.id)
+        if now is None or now.verdict != step.verdict:
+            return
+        self._judge_step(step, verdict, saw)
+        now = self.steps.get(step.id)
+        if now is None or now.verdict is None:
+            return  # it still has time, and is looked at again
+        self._count_verdict(now.verdict)
+        if now.verdict == "yes" and picture is not None:
+            self._note_proof(step, picture.number)
+
+    def _judge_step(self, step: Step, verdict: Verdict, saw: int, *, by_facts: bool = False) -> None:
         now = self.steps.get(step.id)
         if now is None or now.status != step.status:
             return
@@ -334,8 +376,10 @@ class Prover(State):
         if verdict.answer == "no" and now.status == "done" and self._is_overlaid(now):
             verdict = replace(verdict, answer="unsure")
         self.steps = {**self.steps, step.id: replace(now, verdict=verdict.answer, proved=saw)}
+        if step.id in self._held_uncertain:
+            self._rest_until, self._go_on = 0.0, True  # one more of it waited for just this answer
         self.log.add("checked", step.task, step.rev, step=step.short, answer=verdict.answer)
-        self._log_check(now, verdict.answer)
+        self._log_check(now, f"{verdict.answer} from facts" if by_facts else verdict.answer)
         because = f": {quoted(verdict.reason)}" if verdict.reason else ""
         if step.status == "unknown":
             if verdict.answer == "unsure":
@@ -392,6 +436,16 @@ class Prover(State):
         if self.task is None or self._way_out.closed:
             return  # the end of a sentence went missing meanwhile. What the person says next is checked again
         if verdict.answer == "yes":
+            plan = self.task.plan
+            if self._checkpoint and plan is not None and plan.current is not None:
+                self.log.add("objective_verified", self.task.id, self.task.rev, objective=plan.current)
+                advanced = plan.advance(self.frames.latest.number if self.frames.latest else None)
+                self.task = replace(self.task, plan=advanced, failed_checks=0)
+                self._checkpoint = False
+                self._finishing = self._was_done = None
+                self._go_on = True
+                self._briefing.note(advanced.summary())
+                return
             self._complete(reply, publish)
             return
         if self._may_still_show():
@@ -492,6 +546,7 @@ class Prover(State):
         self._end_task("failed")
 
     def _end_task(self, how: str) -> None:
+        self._tell_checks(how)
         if self.task is not None:
             self.log.add(how, self.task.id, self.task.rev)
             self._keep_noes()
@@ -507,10 +562,12 @@ class Prover(State):
 
     def _start_clean(self) -> None:
         """Nothing of a request that is over may count for the next one."""
+        self._tell_checks("given up")  # nothing is left to tell if it has ended in another way
         self._finishing = self._was_done = None
         self._failure = None
         self._told_early = False
         self._wanted_again = self._said_unseen = self._too_soon = frozenset()
+        self._held_uncertain = {}
         self._looked_at, self._awaited = (frozenset(), None), None
         self._saw_too_early = None
         self._left_apps = ()

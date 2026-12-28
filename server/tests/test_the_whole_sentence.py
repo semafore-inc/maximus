@@ -52,7 +52,7 @@ def test_the_step_comes_one_answer_after_the_end_of_the_sentence():
 
 def test_it_is_told_only_what_is_new():
     """What the dropped question said stays in the conversation, so the model server has read it before."""
-    s = spoken("make this", "make this a bar chart")
+    s = spoken("make it", "make it a bar chart")
     first, second = s.model.asked[:2]
     assert second.messages[: len(first.messages)] == first.messages
     assert 'heard more (finished): "a bar chart"' in s.heard_by_model(1)
@@ -79,8 +79,8 @@ def test_nor_does_a_sound_that_says_nothing(more):
 
 def test_an_answer_that_has_begun_is_read_to_its_end():
     async def scene(s):
-        await s.say("make this", gap=0.8, final=False)  # its first letters come after 0.6 s
-        await s.say("make this a bar chart", gap=0)
+        await s.say("make it", gap=0.8, final=False)  # its first letters come after 0.6 s
+        await s.say("make it a bar chart", gap=0)
 
     s = play(scene, ['wait "until the rest is said"'], then=knows, first=0.5, per_piece=0.1, seconds=8)
     assert s.session.counters["overtaken"] == 0

@@ -1,0 +1,19 @@
+name: An idea
+description: Something that Maximus should do, or do better
+labels: [enhancement]
+body:
+  - type: textarea
+    id: want
+    attributes:
+      label: What would you like to do?
+      description: The task itself, and not only the solution.
+    validations:
+      required: true
+  - type: textarea
+    id: today
+    attributes:
+      label: How do you do it today?
+  - type: textarea
+    id: safety
+    attributes:
+      label: Could it do harm if Maximus got it wrong?

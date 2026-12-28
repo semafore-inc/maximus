@@ -3,7 +3,23 @@
 The live half of Maximus. It takes in words, typed text, pictures of the screen and results, and proposes the next step
 while the person is still speaking. It decides nothing about safety: the core on the person's computer does that.
 
-> **Status: early.** It works with made-up speech and stand-in models. It has not run with a real action model yet.
+**You do not have to install it to use Maximus.** The Mac app brings this server and [runs it itself](../mac/README.md#the-server-inside-the-app).
+This page is for people who change it, or run it somewhere else.
+
+> **Status: early.** It has been used with a hosted model on one person's Mac. Its tests use made-up speech and models, and
+> nobody has measured yet how well it does real tasks.
+
+## Two loops
+
+The part that turns words and pictures into steps exists twice:
+
+| | Where | State |
+|---|---|---|
+| **The thin loop** | [`thin/`](src/maximus_server/thin) | The usual one. It carries out what the model writes, looks at a fresh picture and asks again. A reviewer decides when a request is done. Something else that you ask for puts the open task aside, and you can go back to it |
+| The old loop | [`session.py`](src/maximus_server/session.py) and what it builds on | `MAXIMUS_LOOP=old` brings it back. It stays until [both have been compared on real tasks](bench/realtasks/README.md) |
+
+They share the door, the messages, the hearing, the models and the rules about a "no". Where this page says how the live loop
+decides, it means the old one, unless it names the thin loop.
 
 ## Try it without a GPU
 
@@ -77,6 +93,37 @@ In place of `--demo`, it takes a script of yours that starts the server with `$P
 - **The log `maximus.speed` has the time to the finished text,** from the end of the sound and from the last word. The
   second one includes the silence that ends the speech.
 
+#### Every sentence is heard twice
+
+Nemotron writes while a person speaks, so it cannot wait to see what a word was. When the sentence has ended, a second
+model hears all of it again, and its text takes the place of the first one before it counts. `MAXIMUS_VOICE` chooses it:
+
+| `MAXIMUS_VOICE` | Hears the whole sentence | Download |
+|---|---|---|
+| `nemotron-twice`, until `nano` is there | Nemotron once more, with everything in view | none |
+| `nano`, as soon as its files are there | [Cohere Transcribe 2.0 Nano](https://huggingface.co/ggml-org/cohere-transcribe-2.0-nano-GGUF), Apache-2.0 | 491 MB |
+| `parakeet` | [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3), CC-BY-4.0 | 714 MB |
+| `qwen` | [Qwen3-ASR 1.7B](https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF), Apache-2.0. It knows the words in `words.txt` | 2539 MB |
+| `nemotron` | nobody, as before | none |
+
+```bash
+./voice-on-mac/get.sh          # what there is, how large it is and where it comes from
+./voice-on-mac/get.sh nano     # gets it, and compares it with the checksums of its makers
+```
+
+**Compare them on your own voice** before you believe a table. [`bench/hearing`](bench/README.md#your-own-voice) does that.
+**Only `nemotron-twice` has been run.** The others are set up from the pages and the source of their makers.
+
+- **The end comes a little later.** The second model starts when the sound ends, next to the last work of the first one. With
+  `nemotron-twice` this took 20 to 170 ms more. If the second text is not there 900 ms after the first (1500 ms for `qwen`,
+  or `MAXIMUS_SPEECH_SECOND_MS`), the first one counts, and the log says so. It never holds a word.
+- **A "don't" cannot get lost on the way.** If the second text lacks a word that stops or limits, the first text counts. If
+  each has one that the other lacks, neither counts, and the person is asked to say it again:
+  [`careful.py`](src/maximus_server/recognisers/careful.py). Nothing is made up where the first model heard no word.
+- **Numbers as digits:** `./voice-on-mac/get.sh numbers` gets the rules of NeMo-Speech.cpp for that (2 MB). Not tried yet.
+- **The app has to send its sound to this server.** With speech on the Mac turned on, it uses its own Nemotron, and nothing
+  of this is used.
+
 Measured on a Mac with an M2 Pro and 16 GB, macOS 26.2, with NeMo-Speech.cpp 0.4.0 on the graphics chip and semafore 0.2.0
 built from source. Other programs kept the Mac busy. The voices are [made up](bench/README.md#hearing). **No real voice, no
 real microphone and no real action model were measured.**
@@ -96,7 +143,7 @@ real microphone and no real action model were measured.**
 | Memory, and the processor while it listens | about 420 MB, and 3% of one core. The graphics chip was not measured |
 
 **It got one sentence wrong each time:** "make it a pie chart, no, a bar chart" became "nah, a bar chart" or "you know, a bar
-chart". Every "don't", "never", "except" and "no wait" was right.
+chart". Every "don't", "never", "except" and "no wait" was right. The tables are from before a sentence was heard twice.
 
 `voice-on-mac/measure.py` repeats the first table with a sound file of yours.
 
@@ -132,7 +179,7 @@ Timing alone cannot tell an answer from somebody who simply goes on, so the ques
 matters here too.
 
 A "do not" at the very end of the words that were cut off is kept for the next spoken words, even after Stop, "never mind" or
-`clear_memory`. If those were for somebody else, it is kept once more. No other word outlives them.
+`clear_memory`. If those were for somebody else, it is kept once more. No other word outlives `clear_memory`.
 
 ## How it works
 
@@ -165,7 +212,10 @@ results ------------------------- -+                                            
 | [`briefing.py`](src/maximus_server/briefing.py), [`conversation.py`](src/maximus_server/conversation.py) | Tell the model only what is new, and never change what it was told |
 | [`lines.py`](src/maximus_server/lines.py) | Reads the model's answer. See [LINE_FORMAT.md](LINE_FORMAT.md) |
 | [`gate.py`](src/maximus_server/gate.py), [`rules.py`](src/maximus_server/rules.py), [`refusals.py`](src/maximus_server/refusals.py), [`phrases.py`](src/maximus_server/phrases.py) | Hold back or block a proposal, such as closing a window after "don't close it" |
+| [`guiding.py`](src/maximus_server/guiding.py), [`unsaid.py`](src/maximus_server/unsaid.py) | Do it, show it, lead through it or watch: hold every step to what the person wants, and send none while nobody has said which. See [LINE_FORMAT.md](LINE_FORMAT.md#the-mode-of-a-request) |
+| [`intent.py`](src/maximus_server/intent.py), [`drafts.py`](src/maximus_server/drafts.py), [`corrected.py`](src/maximus_server/corrected.py), [`onscreen.py`](src/maximus_server/onscreen.py) | Weighs a step against the request before it is sent: a draft that would be sent, text on the screen, another app, recipient or file, something just corrected. See [safety](../docs/safety.md#does-the-step-fit-the-request) |
 | [`holding.py`](src/maximus_server/holding.py) | Keeps steps back: until a sentence is over, or until the model has seen a newer picture |
+| [`harmless.py`](src/maximus_server/harmless.py), [`clear.py`](src/maximus_server/clear.py) | Which steps may start while the person still speaks, and when a part of a sentence is over |
 | [`changes.py`](src/maximus_server/changes.py) | Whether the screen has changed since the model saw it, near a step or as a whole |
 | [`checker.py`](src/maximus_server/checker.py) | Compares the screen before and after, also when no step ran. Only a line with the exact label of a question counts |
 | [`tidying.py`](src/maximus_server/tidying.py), [`shorten.py`](src/maximus_server/shorten.py) | Keep the conversation with the model short |
@@ -174,7 +224,9 @@ results ------------------------- -+                                            
 | [`models/`](src/maximus_server/models) | The model interface, a client for vLLM, one for a hosted model, and a scripted model |
 | [`spending.py`](src/maximus_server/spending.py) | What a hosted model may cost, in a day and in a session |
 | [`speed.py`](src/maximus_server/speed.py) | How long each request waits for its first token and its first step. Numbers only |
-| [`recognisers/`](src/maximus_server/recognisers) | The interface for a speech recogniser that you run, clients for vLLM and NeMo-Speech.cpp, and the start of one beside the server |
+| [`unsettled.py`](src/maximus_server/unsettled.py) | Holds a step that may have run beyond the end of a request that failed |
+| [`waits.py`](src/maximus_server/waits.py), [`waiting.py`](src/maximus_server/waiting.py) | Where the person waited: from the last word to the first step, from the screen to the next one, and what each wait went into. Numbers only, in the log `maximus.waits` |
+| [`recognisers/`](src/maximus_server/recognisers) | The interface for a speech recogniser that you run, clients for vLLM and NeMo-Speech.cpp, the start of one beside the server, and a second one that hears the whole sentence |
 | [`speech.py`](src/maximus_server/speech.py), [`joining.py`](src/maximus_server/joining.py) | The interface for speech to text, and one sentence made from its pieces |
 | [`newer.py`](src/maximus_server/newer.py) | What only a newer semafore than 0.1.1 can do |
 | [`bench/`](bench) | [Compares action models](bench/README.md) |
@@ -204,6 +256,32 @@ Messages between the server and the device follow the [contract](../contract/REA
   into a field, choosing a row or a tab, opening a menu. The kind of step and the kind of control decide that, never what
   the control is called, so it holds in every language. Buttons, links, menu items, typing and keys wait for the end. The
   model says what kind a control is, and may be wrong. The device knows the real one and judges the step again.
+- **A switch starts once its part of the sentence is over.** A checkbox, a radio button or a switch is taken back with
+  one more click. In "turn on dark mode, and then open the …" it need not wait for the rest. The model says when a part
+  is over: it is shown the step again with the words that came since, and has to name it again after at least two more.
+  Newer words that it has not read hold the step only if they may stop or change the work
+  ([`clear.py`](src/maximus_server/clear.py)). In plain English the first answer is enough if the words say it: the
+  control was named, and all that follows are orders of their own, such as "and open the notes". Whatever else follows,
+  such as "and sounds for Slack", waits for the model ([`parts.py`](src/maximus_server/parts.py)).
+- **So does a plain button that its counterpart undoes,** such as "Larger", "Bold" or "Zoom In". Every word of its name
+  must be on a short English list, the control in the picture must be a button of that name, and no word may be on the
+  list of words that send, buy, delete, submit, confirm or close. That list is checked whatever the model says. Any
+  other button waits for the end, because nobody here knows what it does
+  ([`harmless.py`](src/maximus_server/harmless.py)).
+- **The end of a sentence does not always break an answer off.** If the model was asked about "open the settings", and
+  the sentence ends with "and turn on dark mode", a step that only opens the settings still goes out. So does any step
+  if the end is only a "please", and a switch or a plain button whose part was over. Everything else comes from the
+  answer to the whole sentence.
+- **A step that waits is kept ready.** Each new picture is compared with it. If the whole page moved, a step that one
+  click undoes goes to the new place. If the control is gone, or a text was meant for another screen, the model looks
+  while the person still speaks, once ([`prepared.py`](src/maximus_server/prepared.py)).
+- **Every step is issued, executed, confirmed, uncertain, or it did nothing,** and each kind expects its effect: one
+  more of something after "Add row", the keyboard elsewhere after Tab, a text in its field, an open menu, another view.
+  One more of a step that would do it twice (an add, a switch, a text, a key, anything that sends) waits while the last
+  one is uncertain. The check looks again, and if it cannot tell, the person decides
+  ([`effects.py`](src/maximus_server/effects.py)).
+- **The same step is not sent a third time after the device turned it down twice for the same reason,** whatever was
+  clicked or said in between. The model hears what failed, and if it insists the person is asked.
 - **The work goes on while the person speaks.** More words alone stop nothing. Words that may limit or change the request,
   such as "but not" or "wait", hold every step until the model has read them. After a "no, wait" or a "don't", a step that
   the device cannot have begun is taken back at once. A text that is being typed goes on. If the step had run all the
@@ -228,6 +306,13 @@ Messages between the server and the device follow the [contract](../contract/REA
   does not send `serious`, words such as "Send" on the control have to do. If a result got lost with the connection,
   the step counts as serious. If the result still comes and says that it was not, an open question goes away and the
   work goes on.
+- **A step that may have run stays held when its request fails.** The next request may go on with the failed one: Continue,
+  Show me where or Try again in the app, the same words again, or just "go on". Then a step without a known end does not go
+  out until the person says yes to a question about it, and neither does one that sends, pays or deletes and that no check has
+  confirmed. A result that comes late and says that the step did nothing frees it. So does the end of a request about
+  something else, Stop during the next one, and `clear_memory`. How to tell that a request goes on goes by the app's own
+  words and a few English ones. Whoever asks for it in other words asks for it anew
+  ([`unsettled.py`](src/maximus_server/unsettled.py)).
 - **Any other step goes out as often as the task needs, if the one before had an effect.** Three buttons "Remove" are three
   steps, because they are in three places. "+" may be clicked ten times, each time as soon as the last one shows, and
   nobody is asked. What counts is the picture that the model saw when it wrote the step again. If the effect came later,
@@ -348,10 +433,23 @@ Messages between the server and the device follow the [contract](../contract/REA
   the words to read. Nothing is read while a question is open, and no check runs beside one: steps are checked when the
   model is not asked anything, at the latest before `done`. So a step that did not work can be noticed later than without
   it. The gain has not been measured on a GPU yet.
-- **The conversation stays short.** Everything in it costs time with each question. After three earlier pictures a
-  shorter one begins, with what was done so far in words, what the model wrote down with `remember`, and the newest
-  picture. With `MAXIMUS_READ_AHEAD=yes` old text costs
-  little, so it may hold up to 12 pictures.
+- **A step that does not seem to belong to the request is held or doubted by rules, and a model can judge it.** The rules
+  read the person's words and the step, take no time, and hold a step only where the words are reason enough. The other
+  doubts are only counted: `intent_flagged` in the log. `MAXIMUS_ASK_ABOUT_INTENT=yes` has the checking model judge every
+  step with a doubt before it is sent, and its answer counts. That is off by default. It costs one question for each
+  doubt, and that step waits for it, for up to 8 seconds. A step without a doubt costs no question either way.
+- **The conversation stays short.** Everything in it costs time with each question, and pictures most of all. So a
+  question holds the newest picture, one before it, and at most two older ones: what the person pointed at, and what a
+  step was planned on whose effect no picture shows yet. The others are taken away together, at every second picture or
+  so. The words around them stay, with the names of some controls that were there. In between, each question goes on from
+  the last one without any change, because a model server knows only an unchanged start again.
+  After 12 answers a shorter conversation begins, with what was done so far in words, one line for each older request,
+  what the model wrote down with `remember`, and the newest picture. With `MAXIMUS_READ_AHEAD=yes` old text costs
+  little, so it may hold up to 12 pictures. The numbers are in `Options` in [`runtime.py`](src/maximus_server/runtime.py),
+  where it also says how it was before. `python -m bench.questions` shows what each question holds.
+- **The log says how large each question was.** For each answer it has the time to the first token, the tokens that were
+  read, how many of them the model server knew already, how many pictures were sent and how many KB. It holds no words
+  and nothing of the screen.
 - **An empty answer is a fault, not "done" and not "wait".** The model is asked again, and after three faults in a row the
   person is told.
 - **A model that hangs does not hold up the person.** If it has not answered at all for 8 seconds, new words end the wait,
@@ -380,11 +478,31 @@ Messages between the server and the device follow the [contract](../contract/REA
   left to the model.
 - **Real voices, and a speech model behind vLLM.** Nemotron has only heard made-up voices. The client for vLLM was written
   from the source of vLLM 0.35.0 and tested against a made-up server that follows it.
+- **Telling who said "stop".** Whoever says nothing but "stop" ends the work, also another person or a television. That is
+  the safe mistake, and a Mac that recognises speech itself stops at once, before the server knows. No rule was found
+  under which the person's own "stop" always counts and another's does not:
+
+  | What could tell | Known today | Why it is not enough |
+  |---|---|---|
+  | How loud it is, against the person's own level | Whoever recognises the speech has the sound, and only compares it with the room | A person who leans back or says it softly is no louder than a television |
+  | Where it comes from | No. The Mac app turns all microphones into one channel | The person moves, and a call or a television can stand in the same direction |
+  | Whether that voice was in the middle of a sentence | When each word began, but not whose it was | The person says "stop" right after their own words, or into somebody else's sentence |
+  | Whose voice it is | No. It needs a sample of the person's voice | One short word is little to go by, and some of the person's own would be turned down |
+
+  Two things would help without a risk, and both need the device. It can take the sound that the computer itself plays out
+  of the microphone's (the echo cancelling of macOS), so that a film on the same Mac is never heard. For other voices it can
+  send with each utterance how sure it is that this was the person, from the sound of their voice, their level and the
+  direction. That must never keep a "stop" from stopping everything at once. It may only decide what follows: today the
+  request is given up, and with a doubt the server could ask "I stopped. Shall I go on?", so that a yes is enough. Without
+  the field, or with a middling value, it stays as it is today.
 - **Other languages.** The quick rules know English only. In another language the model alone decides.
 - **More than one picture a second with semafore 0.1.1.** It accepts no more, and no picture above 256 KiB. A newer one
   takes 4 a second, of 1 MiB at most. The device reads the limits when it connects.
 - **Only the changed areas of a picture with semafore 0.1.1.** The device then sends whole pictures. A newer one also
   takes just the areas, and tells the device so when it connects. The model always gets the whole screen.
+- **The lock files name semafore 0.1.1,** because no newer one is released. So CI, the image and every build from them
+  run with one picture a second. [Which semafore runs](#which-semafore-runs) says how to see that, and what to do
+  once a newer one is out.
 
 ## Privacy
 
@@ -406,6 +524,10 @@ Every picture is deleted at once at `clear_memory`, when the device says that th
 ends. The names of the controls in it go with it. semafore itself keeps the last picture of an open connection, and the last
 list of names. The model gets pictures only for a request, unless `MAXIMUS_READ_AHEAD=yes` is set. A model server may
 keep them longer in a cache in its memory.
+The thin loop remembers the last five requests of a session: what was asked, whether it was finished, what the person was
+told last, and what the model noted. So "the same for June" means something. They are never written to disk, go to the
+model with each question, and allow no step: that goes by the words of the request that is going on. They are gone when the
+server stops.
 `clear_memory` forgets the conversation at once. It keeps the person's lasting wishes, which the app sends from its
 settings after every hello: they stand behind the rules in each prompt that decides what to do, are never logged or
 written to disk, and only the app can change them. Sessions that lost their connection are kept for two minutes, 50 at
@@ -429,6 +551,35 @@ what must hold in all of them.
 
 Most tests run on a clock that jumps ahead, so they are quick and give the same result every time. The ones in
 `tests/test_end_to_end.py` use the real runtime over a real connection.
+
+### Which semafore runs
+
+The server says it in three places, so nobody has to guess:
+
+- **In its log, once at the start:** `semafore 0.1.1: pictures 1 a second, of at most 256 KiB, always whole`. With the
+  older one this is a warning.
+- **In `maximus.ready`, as `runtime`,** for each connection. The Mac app writes it to its log:
+  `log stream --predicate 'subsystem == "inc.semafore.maximus"'` shows `the server runs semafore ...` when it connects.
+  This also works where nobody can read the log of the server.
+- **With everything else that has a revision,** the server itself, the models and the speech recogniser: in one more
+  line of the log, in `revisions` of `maximus.ready`, in the About section of the app's settings, and from
+  `deploy/revisions.py` for a server of your own. See [which revisions run](deploy/README.md#which-revisions-run), which
+  also says how a build gets the newer semafore today.
+- **In the log `maximus.speed`, for each request, as `picture age`:** how long ago the newest picture had come when the
+  model was asked. If there were several questions, it is the oldest. The line at the end of a session has the middle
+  and the slowest.
+- **In the log `maximus.answers`, for each request:** `a request (done) asked 18 questions, 11 used; not used: 2 broken
+  off, 4 not sent, 1 wait`. Used means that the answer led to a step, an end, or words for the person. Looks at a
+  watched screen are left out. The model is not asked while a step is still out, right after a click before the
+  screen has stood still for 0.3 s (0.8 s at most), or while only something far from a click has moved (2 s at most):
+  see [`steady.py`](src/maximus_server/steady.py).
+
+All four lock files name the same semafore, and [`newer.py`](src/maximus_server/newer.py) says which one, as `LOCKED`,
+and what a build from them gets, as `FROM_LOCKS`. `tests/test_which_runtime.py` fails if they differ. **0.1.1 is named
+because it is the only release on the package index.** The newer one, 0.2.0, exists only as source: to try it, build a
+file from it as [above](#on-a-mac) and install that into your environment. Once it is released, CI fails until the lock
+files name it, and `NEWER` in the same file names the one that the server is written for. Then write them again as below, with `--upgrade-package semafore`, and the two in `deploy/`
+([its README](deploy/README.md#tests) has the commands), and set `LOCKED` and `FROM_LOCKS` to what the tests then show.
 
 After you change the dependencies in `pyproject.toml`, write both lock files again:
 

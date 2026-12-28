@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 from hosted_stage import whole
+from semafore.testing import serve_in_thread
+from test_end_to_end import device
 from test_model_files import JPEG
 from test_model_files import TALK as SEEN
 
@@ -15,7 +17,7 @@ from maximus_server import __main__ as program
 from maximus_server.app import Connections
 from maximus_server.conversation import Conversation, Picture
 from maximus_server.guests import Guests
-from maximus_server.messages import ready_message
+from maximus_server.messages import READY, ready_message
 from maximus_server.models import ModelError
 from maximus_server.models.making import HostedInPixels, hosted_from
 from maximus_server.models.openrouter import Offer, Size, cost_in, offers_from, rules_from
@@ -224,6 +226,40 @@ def test_a_device_hears_which_service_gets_its_pictures():
     told = {"resume": "x", "resumed": False, "voice": False, "rate": 5}
     assert ready_message(1, **told, hosted=theirs.pictures_go_to)["hosted"] == "models.example.com"
     assert "hosted" not in ready_message(1, **told, hosted=ours.pictures_go_to)
+
+
+@pytest.mark.parametrize(
+    ("url", "told"),
+    [("http://192.168.1.20:8000/v1", "192.168.1.20"), ("https://box.example/v1", "box.example")]
+    + [(f"http://{here}:8000/v1", None) for here in ("127.0.0.1", "localhost", "[::1]")],
+)
+def test_a_device_can_hear_which_machine_has_a_model_of_ones_own(url, told):
+    env = {"MAXIMUS_MODEL": "small", "MAXIMUS_MODEL_URL": url}
+    assert Settings.from_env(env).pictures_go_to is None
+    assert Settings.from_env({**env, "MAXIMUS_TELL_MODEL_HOST": "yes"}).pictures_go_to == told
+
+
+@pytest.mark.parametrize("is_hosted", [True, False])
+def test_the_app_is_told_the_host_and_nothing_else_of_the_address(tmp_path, is_hosted):
+    """All the way from the settings to what a device hears, as ``maximus-server`` starts."""
+    file = tmp_path / "small.json"
+    file.write_text(json.dumps({"live": LIVE}))
+    place = "https://models.example.com" if is_hosted else "http://model"
+    env = {
+        "MAXIMUS_MODEL_FILE": str(file), "MAXIMUS_MODEL_URL": f"{place}:8443/secret/v1", "MAXIMUS_MODEL_KEY": KEY,
+    }  # fmt: skip
+    service = {"MAXIMUS_MODEL_SERVICE": "openrouter"} if is_hosted else {}
+    agent = program.agent_from(Settings.from_env({**env, **service}))
+
+    async def scene(url):
+        async with device(url) as d:
+            return (await d.until(READY))[0]
+
+    with serve_in_thread(agent) as url:
+        ready = asyncio.run(scene(url))
+    assert ready.get("hosted") == ("models.example.com" if is_hosted else None)
+    told = json.dumps({name: said for name, said in ready.items() if name != "resume"})
+    assert not any(part in told for part in (KEY, "8443", "secret"))
 
 
 def test_one_setting_goes_back_to_a_machine_of_our_own(tmp_path):

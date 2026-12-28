@@ -76,29 +76,59 @@ class PerSession(Protocol):
         ...
 
 
-def as_openai(conversation: Conversation) -> Iterator[bytes]:
+@runtime_checkable
+class ForReviews(Protocol):
+    """A model that can think more for one kind of question than for the others."""
+
+    def for_reviews(self, thinking: str) -> ActionModel:
+        """The same model and session, for a look at how a request is going.
+
+        ``thinking`` is how much it thinks then, one of :data:`~maximus_server.settings.THINKING`.
+        """
+        ...
+
+
+@runtime_checkable
+class ForThinking(Protocol):
+    """A model that can think before some of its steps, and give their places as it always does."""
+
+    def for_thinking(self, thinking: str) -> ActionModel:
+        """The same model and session. ``thinking`` is one of :data:`~maximus_server.settings.THINKING`."""
+        ...
+
+
+#: Tells some hosted providers to remember a question up to here.
+_MARK = {"cache_control": {"type": "ephemeral"}}
+
+
+def as_openai(conversation: Conversation, *, marked: bool = False) -> Iterator[bytes]:
     """The conversation as a JSON list of OpenAI chat messages, in pieces. Each picture is one of its own.
 
     A question holds many megabytes of pictures, nearly all the same as in the last one. Written at once,
-    they would hold up everybody on the server.
+    they would hold up everybody on the server. ``marked`` puts a mark at the end of the rules and of the
+    newest message.
     """
+    ends = {0, len(conversation.messages) - 1} if marked else set()
     text = "["
     for number, message in enumerate(conversation.messages):
         text += f'{"," if number else ""}{{"role":{json.dumps(message.role)},"content":'
+        mark = _MARK if number in ends else {}
         if all(isinstance(p, str) for p in message.parts):
-            text += json.dumps(message.text) + "}"
+            said = [{"type": "text", "text": message.text, **mark}] if mark else message.text
+            text += json.dumps(said) + "}"
             continue
         for place, part in enumerate(message.parts):
             text += "," if place else "["
+            more = mark if place == len(message.parts) - 1 else {}
             if isinstance(part, Picture):
                 yield text.encode()
-                yield part.json
+                yield part.json[:-1] + b"," + json.dumps(more).encode()[1:] if more else part.json
                 text = ""
             else:
-                said = part.text if isinstance(part, Controls) else part
-                text += json.dumps({"type": "text", "text": said})
+                words = part.text if isinstance(part, Controls) else part
+                text += json.dumps({"type": "text", "text": words, **more})
         text += "]}"
     yield f"{text}]".encode()
 
 
-__all__ = ["ActionModel", "End", "ModelError", "PerSession", "TakesPattern", "as_openai"]
+__all__ = ["ActionModel", "End", "ForReviews", "ModelError", "PerSession", "TakesPattern", "as_openai"]

@@ -11,15 +11,16 @@ import MaximusSignIn
     private let destination: Destination
     private let canConnect: Bool
 
-    init(_ destination: Destination, canConnect: Bool, account: Account?, ownApp: OwnApp?) {
+    init(_ destination: Destination, canConnect: Bool, account: Account?, local: (any LocalServing)?) {
         (self.destination, self.canConnect) = (destination, canConnect)
-        server = canConnect ? (try? destination.place()) ?? nil : nil
-        entry =
+        let entry: (any ServerEntry)? =
             switch destination {
             case .semafore: account?.entry
-            case .ownApp: ownApp?.entry
+            case .thisMac: canConnect ? local?.entry : nil
             default: nil
             }
+        self.entry = entry
+        server = canConnect && entry == nil ? (try? destination.place()) ?? nil : nil
     }
 
     var isOne: Bool { entry != nil || server != nil }
@@ -40,7 +41,7 @@ import MaximusSignIn
     }
 
     private func access(_ tokens: any TokenStoring) -> (ServerAccess?, String?) {
-        guard canConnect else { return (nil, nil) }
+        guard canConnect, entry == nil else { return (nil, nil) }
         do {
             return (try destination.place().map { ServerAccess(place: $0, token: try tokens.token(for: $0)) }, nil)
         } catch {

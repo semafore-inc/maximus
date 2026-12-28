@@ -10,7 +10,7 @@ from pathlib import Path
 
 from maximus_server.models.openrouter import rules_from
 from maximus_server.models.profile import DEFAULT, Profile, read_profile
-from maximus_server.settings import BadSettings, Door, Hosted, hosted_address, model_key
+from maximus_server.settings import BadSettings, Door, Hosted, hosted_address, model_key, yes_or_no
 
 from .engines import Command
 from .entry import read_public_key
@@ -76,6 +76,7 @@ class Hosting:
     speech: str | None = None
     profile: Profile = DEFAULT  #: How the model has to be asked.
     service: ModelService | None = None
+    ask_about_intent: bool = False  #: Whether the model judges steps that the rules of the server doubt.
 
     @classmethod
     def from_env(cls, env: Mapping[str, str]) -> Hosting:
@@ -117,6 +118,7 @@ class Hosting:
             speech=env.get("MAXIMUS_SPEECH", "").strip() or None,
             profile=profile,
             service=service,
+            ask_about_intent=yes_or_no(env, "MAXIMUS_ASK_ABOUT_INTENT"),
         )
 
 

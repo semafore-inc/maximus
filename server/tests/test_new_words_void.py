@@ -45,7 +45,7 @@ def test_what_waits_for_the_end_of_the_sentence_too():
         assert s.session._gate.queue
         await s.say("schick es ab aber erst morgen")
 
-    s = play(scene, ['click 7 7 button "Send"\n'], then='ask "Morgen?"')
+    s = play(scene, ['mode do\nclick 7 7 button "Send"\n'], then='ask "Morgen?"')
     assert s.actions == []
 
 

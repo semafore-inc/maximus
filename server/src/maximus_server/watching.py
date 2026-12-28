@@ -104,6 +104,11 @@ class Watcher(Reader):
         """The model waits: for more words, or for something to happen on the screen."""
         news = self._alone == 0  # it has just read new words
         if self._watch is not None and not news:
+            if self._waits_for and self._waits_for != self._watch.text and self.task is not None:
+                # The next thing, as when the person is led through something step by step.
+                self._watch = replace(self._watch, text=self._waits_for)
+                self.task = replace(self.task, title=short_title(f"Waiting: {self._waits_for}"), named=True)
+                self._announce()
             return
         if self._waits_for and self._may_watch(news=news):
             self._begin_watch(self._waits_for, news=news)
@@ -284,6 +289,9 @@ class Watcher(Reader):
         super()._say_or_end(line, turn, publish)
 
     def _propose(self, action: m.Action, turn: Turn, publish: Publish) -> None:
+        if self._watch is not None and self._goes_past_a_watch(action):
+            super()._propose(action, turn, publish)
+            return
         if self._watch is not None and self._paused and action.draws:
             # Nothing is drawn over what the person is doing. That it has happened is still said.
             turn.shown += 1
@@ -340,7 +348,7 @@ class Watcher(Reader):
                 self._watch = replace(self._watch, seen=None)  # nobody has answered it
         elif self._watch is not None:  # it said something, and goes on waiting
             said = Conversation(self.conversation.messages[kept:]).without_pictures()
-            self.conversation = Conversation((*look.talk.messages, *said.messages))
+            self.conversation = look.talk.with_messages((*look.talk.messages, *said.messages))
             self._look_later(self._watch)
         self._tell_rules()  # the conversation from before the look can hold older ones
 

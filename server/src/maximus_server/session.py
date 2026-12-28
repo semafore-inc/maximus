@@ -23,13 +23,13 @@ from .refusals import named_verbs, negated_verbs
 from .rules import may_limit, plain
 from .runtime import Runtime
 from .tasks import Task
-from .watching import Watcher
+from .waiting import Waiting
 
 #: How soon after a new connection the device repeats the numbers that are still open.
 AGAIN_S = 0.5
 
 
-class LiveSession(Watcher):
+class LiveSession(Waiting):
     """See the module text."""
 
     _stopped: bool = False  # until the device numbers a new request
@@ -237,7 +237,7 @@ class LiveSession(Watcher):
             self._trail.add(point)
 
     def control(self, control: m.Control) -> None:
-        """Stop, takeover, resume or clear_memory."""
+        """Stop, takeover, resume, clear_memory, or local: what the device did by itself."""
         if control.event == "stop":
             if control.epoch > self.epoch:
                 self.stop_acting(control.epoch)
@@ -249,7 +249,11 @@ class LiveSession(Watcher):
             self.counters["control_ignored"] += 1
             return
         self.adopt_epoch(control.epoch)
-        if control.event == "asked":
+        if control.event == "local":
+            # It asks for nothing. The model hears of it with the next request.
+            if control.local is not None:
+                self._briefing.note(m.what_was_done(control.local))
+        elif control.event == "asked":
             self._asked(control.ask, control.source)
         elif control.event == "takeover":
             self._paused = True
@@ -332,6 +336,7 @@ class LiveSession(Watcher):
         if speech is not None and self._speech.name not in (None, speech):
             self._asks.inherit(speech, self._speech.name)  # its number is still open
         self._gate.forget()
+        self._unsettled = None
         self._speech.forget()
         self._noes.forget()
         self._old_noes, self._past, self._words_before = frozenset(), {}, ()
@@ -343,7 +348,7 @@ class LiveSession(Watcher):
         self._delete_pictures()
         self._trail.clear()
         self._briefing.forget()
-        self.conversation = Conversation().add("system", self._prompt)
+        self.conversation = Conversation.begin(self._prompt)
 
     def reconnected(self, runtime: Runtime, hello: m.Hello) -> None:
         """The device is back on a new connection. Anything not answered may or may not have run."""
@@ -403,6 +408,8 @@ class LiveSession(Watcher):
         self._drop_queue("the connection was lost")
         self._pin()
         self.frames.only_for_check()  # the device shows its screen again when it is back, if it comes back
+        self._details.clear()
+        self._detail_shown = None
         self.conversation = self.conversation.without_pictures()
         self._briefing.restart(None)
 
@@ -654,6 +661,8 @@ class LiveSession(Watcher):
             self._asks.finished(update.utterance)
         self._listen_until(self.options.silence)
         self._respond(judged, update)
+        if ours and update.final:
+            self._take_up()
         self._take_back_at_once(judged.relation, update.text, before.text if before is not None else "")
         self._release()
         if update.final:
@@ -783,6 +792,8 @@ class LiveSession(Watcher):
         self.steps = {}
 
     def _drop_request(self) -> None:
+        state = self.task.state if self.task is not None else ""
+        self._unsettled = None if self._stopped and state else self._left_behind(state)
         self._stop_timers()
         self._asks.dropped()
         self._keep_noes()

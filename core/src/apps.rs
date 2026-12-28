@@ -345,6 +345,13 @@ pub(crate) fn is_the_dock(place: &Place) -> bool {
     place.bundle.as_deref().is_some_and(|bundle| bundle.eq_ignore_ascii_case("com.apple.dock"))
 }
 
+/// The parts of macOS that show which apps and windows there are: the Dock with the app switcher, and Stage Manager. Only by
+/// the bundle, because this trusts what is there a little more.
+pub(crate) fn shows_the_windows(place: &Place) -> bool {
+    let is_stage = |bundle: &str| bundle.eq_ignore_ascii_case("com.apple.WindowManager");
+    is_the_dock(place) || place.bundle.as_deref().is_some_and(is_stage)
+}
+
 pub(crate) fn is_file_manager(place: &Place) -> bool {
     restricted(place, &FINDER)
 }

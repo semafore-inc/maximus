@@ -13,7 +13,7 @@ from contextlib import aclosing
 from dataclasses import replace
 
 from ..controls import Controls
-from ..conversation import Conversation, Message, Part, Picture
+from ..conversation import Conversation, Message, Part, Picture, Sharp
 from ..prompt import ACTION_PROMPT
 from . import ActionModel, End, ModelError
 from .vllm import VllmModel
@@ -22,9 +22,13 @@ RULE = "X, Y, W and H run from 0 to 1000 across the picture."
 _NUMBERS = r"(?P<numbers>-?\d+(?: -?\d+)*)"
 #: The verbs whose numbers are places. ``scroll`` ends with two distances, which are not.
 _LINE = re.compile(
-    rf"^(?P<verb>click|double|right|drag|point|highlight|circle|arrow|note|scroll) {_NUMBERS}(?P<rest>.*)$"
+    rf"^(?P<verb>click|double|right|drag|type|point|highlight|circle|arrow|note|scroll) {_NUMBERS}"
+    r"(?P<rest>.*)$"
 )
 _POINTED = re.compile(r"(?<=the person pointed at )(\d+) (\d+)(?= in picture)")
+
+#: How ``pieces.py`` says where a part of the screen is.
+_PART = re.compile(r"(?<=, but for this part from )(\d+) (\d+) to (\d+) (\d+)(?=:$)")
 
 #: What each kind of JPEG picture has before its size.
 _SIZES = frozenset({*range(0xC0, 0xD0)} - {0xC4, 0xC8, 0xCC})
@@ -113,7 +117,8 @@ def _size(conversation: Conversation) -> tuple[int, int]:
     """The size of the newest picture, because that is the one that steps are for."""
     for message in reversed(conversation.messages):
         for part in reversed(message.parts):
-            if isinstance(part, Picture):
+            # A sharp view and a part of a picture say nothing of all of it.
+            if isinstance(part, Picture) and not isinstance(part, Sharp) and not hasattr(part, "of"):
                 if (size := size_of(part.data)) is None:
                     raise ModelError("the size of a picture is unknown, so no place on it can be told")
                 return size
@@ -144,17 +149,21 @@ def in_pixels(
     first, *others = conversation.messages
     told = replace(first, parts=(first.text.replace(RULE, in_pixels_rule(width, height)),))
     convert = _to_pixels(width, height)
-    return Conversation((told, *(_message(m, convert, more) for m in others)))
+    return conversation.with_messages((told, *(_message(m, convert, more) for m in others)))
 
 
 def _message(message: Message, convert: Convert, more: More) -> Message:
     def point(found: re.Match[str]) -> str:
         return f"{convert(int(found[1]), False)} {convert(int(found[2]), True)}"
 
+    def part_of(found: re.Match[str]) -> str:
+        x, y, right, bottom = (convert(int(n), bool(at % 2)) for at, n in enumerate(found.groups()))
+        return f"{x} {y} to {right} {bottom}"
+
     def turn(text: str) -> str:
         if message.role == "assistant":
             return "\n".join(_line(line, convert) for line in text.split("\n"))
-        return more(_POINTED.sub(point, text), point)
+        return more(_PART.sub(part_of, _POINTED.sub(point, text)), point)
 
     def turn_part(part: Part) -> Part:
         if isinstance(part, Controls):

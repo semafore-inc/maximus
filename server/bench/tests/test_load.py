@@ -57,11 +57,13 @@ def test_no_picture_is_ever_new_twice(talk):
     class Sees(Timed):
         def __init__(self):
             super().__init__()
-            self.new = []
+            self.new, self.with_new = [], 0
 
         async def stream(self, conversation, *, max_tokens):
             if conversation.messages[0].text != CHECK_PROMPT:
-                self.new += [p.data for p in conversation.messages[-1].parts if isinstance(p, Picture)]
+                shown = [p.data for p in conversation.messages[-1].parts if isinstance(p, Picture)]
+                self.new += shown
+                self.with_new += bool(shown)  # one question may bring more than one
             async for piece in super().stream(conversation, max_tokens=max_tokens):
                 yield piece
 
@@ -71,7 +73,7 @@ def test_no_picture_is_ever_new_twice(talk):
         load.run_level(model, load.Level(1), seconds=20, questions=count, pause=0.0, run="t", talks=[[talk]])
     )
     assert len(model.new) == len(set(model.new)) >= 30
-    assert sum(found.with_picture) == len(model.new)
+    assert sum(found.with_picture) == model.with_new
     assert not all(found.with_picture)
 
 

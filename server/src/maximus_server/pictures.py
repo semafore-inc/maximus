@@ -14,6 +14,7 @@ from typing import Any
 
 from .seeing import Area, Frame
 from .session import LiveSession
+from .thin.session import ThinSession
 
 log = logging.getLogger("maximus.pictures")
 
@@ -26,7 +27,7 @@ class _Arrived:
     """A picture in parts, whose it is, and which arrival it was."""
 
     picture: Any  # a ``semafore.Picture``, which the released semafore does not have
-    live: LiveSession
+    live: LiveSession | ThinSession
     arrival: int
 
 
@@ -38,7 +39,7 @@ class Assembler:
         self._task: asyncio.Task[None] | None = None
         self._closed = False
 
-    def take(self, picture: Any, live: LiveSession) -> None:
+    def take(self, picture: Any, live: LiveSession | ThinSession) -> None:
         """Takes a picture that has just arrived, and returns at once."""
         if self._closed:
             return
@@ -67,7 +68,7 @@ class Assembler:
                 log.warning("a picture could not be put together: %s", type(error).__name__)
 
 
-def _what_changed(picture: Any, live: LiveSession) -> tuple[tuple[Area, ...] | None, int]:
+def _what_changed(picture: Any, live: LiveSession | ThinSession) -> tuple[tuple[Area, ...] | None, int]:
     """The areas that changed since the oldest picture that the session still has, and its number."""
     since = live.frames.oldest
     if since is None or not since < picture.seq:
@@ -81,6 +82,7 @@ def _what_changed(picture: Any, live: LiveSession) -> tuple[tuple[Area, ...] | N
                 math.ceil(a.width * wide),
                 math.ceil(a.height * high),
                 a.seq,
+                getattr(a, "data", b""),
             )
             for a in picture.changed_since(since)
         )

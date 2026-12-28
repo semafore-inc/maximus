@@ -18,7 +18,7 @@ from ..conversation import Conversation, Picture
 from ..settings import MOST_USD, THINKING, BadSettings, Hosted
 from ..spending import SILENT
 from . import ModelError
-from .profile import Profile
+from .profile import MARKS, SESSION, Profile
 
 #: More room for an answer if a model thinks and its file does not say how much.
 THINK_TOKENS = 4000
@@ -76,10 +76,24 @@ class Rules:
     thinking: str
     think_tokens: int = 0
     temperature: float = 0
+    hints: tuple[str, ...] = ()  #: See :data:`~maximus_server.models.profile.HINTS`.
 
-    def body(self, max_tokens: int, provider: str) -> dict[str, Any]:
+    @property
+    def marked(self) -> bool:
+        """Whether a question says up to where it can be remembered."""
+        return MARKS in self.hints
+
+    def that_think(self, thinking: str) -> Rules:
+        """The same model at the same providers, but it thinks that much. That needs more room for an answer,
+        because the service counts thinking as a part of it."""
+        room = 0 if thinking == "none" else self.think_tokens or THINK_TOKENS
+        return replace(self, thinking=thinking, think_tokens=room)
+
+    def body(self, max_tokens: int, provider: str, session: str = "") -> dict[str, Any]:
         """The question without its messages. It has only fields of the service, and none of vLLM."""
+        named = {"session_id": session} if session and SESSION in self.hints else {}
         return {
+            **named,
             "model": self.model,
             "max_tokens": max_tokens,
             "temperature": self.temperature,
@@ -115,7 +129,7 @@ def rules_from(profile: Profile, hosted: Hosted) -> Rules:
             "the providers must be names such as maker/fp8, each only once, with commas between"
         )
     room = 0 if thinking == "none" else profile.think_tokens or THINK_TOKENS
-    return Rules(model, providers, thinking, room, profile.temperature)
+    return Rules(model, providers, thinking, room, profile.temperature, profile.hints)
 
 
 @dataclass(frozen=True)
@@ -172,11 +186,11 @@ class Offer:
     named: str | None  #: How answers name this provider.
     prices: Mapping[str, float]  #: USD for one token, one picture or one question.
 
-    def most(self, size: Size, max_tokens: int, reads: Reads = Reads()) -> float:
+    def most(self, size: Size, max_tokens: int, reads: Reads | None = None) -> float:
         """The most that a question can cost."""
         price = self.prices
         return (
-            reads.most(size) * max(price["prompt"], price.get("input_cache_write", 0))
+            (reads or Reads()).most(size) * max(price["prompt"], price.get("input_cache_write", 0))
             + max_tokens * max(price["completion"], price.get("internal_reasoning", 0))
             + price.get("request", 0)
             + size.pictures * price.get("image", 0)

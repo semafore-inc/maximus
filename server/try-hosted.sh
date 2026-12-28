@@ -2,7 +2,7 @@
 # Runs the live server on this computer with a hosted model. Only programs on this computer can reach it.
 #
 #   server/try-hosted.sh                              asks for the key of the service, and shows nothing of it
-#   server/try-hosted.sh deepseek-v4.1-flash-1214     with another model of deploy/models/
+#   server/try-hosted.sh inkling-2-small              with another model of deploy/models/
 #   server/try-hosted.sh stop                         ends it, from another window. Control+C does the same
 #
 # PICTURES OF YOUR SCREEN AND YOUR WORDS GO TO THE SERVICE, and each request costs money there. The key is not stored.
@@ -34,7 +34,7 @@ if [ "${1:-}" = stop ]; then
     exit 1
 fi
 
-model=${1:-inkling-2-small}
+model=${1:-deepseek-v4.1-flash-1214}
 [ -f "deploy/models/$model.json" ] || { echo "There is no deploy/models/$model.json" >&2; exit 2; }
 ! running || { echo "It is already running. This ends it: server/try-hosted.sh stop" >&2; exit 1; }
 mkdir -p "$state"

@@ -47,7 +47,13 @@ make_image() { # <app> <image>
   ln -s /Applications "$work/image/Applications"
   cp "$here/App/Read me first.txt" "$work/image/"
   chmod 755 "$work/image"
-  hdiutil create -quiet -volname Maximus -srcfolder "$work/image" -fs APFS -format ULFO "$2"
+  # macOS sometimes says that a disk is busy, and a moment later it works.
+  for try in 1 2 3 4 5; do
+    rm -f "$2"
+    said="$(hdiutil create -volname Maximus -srcfolder "$work/image" -fs APFS -format ULFO "$2" 2>&1)" && return
+    [ "$try" = 5 ] || sleep 3
+  done
+  fail "macOS did not make the disk image: $said"
 }
 
 make_feed() { # <image>

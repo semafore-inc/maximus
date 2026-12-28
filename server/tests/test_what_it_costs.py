@@ -202,6 +202,6 @@ def test_a_shorter_conversation_says_whether_the_person_still_speaks(final, how)
             await asyncio.sleep(0.3)
 
     steps = [f'click {n} {n} row "B{n}"\n' for n in range(1, 9)]
-    s = play(scene, steps, seconds=4)
+    s = play(scene, steps, seconds=4, options=Options(keep_answers=3))
     short = [talk for talk in s.model.asked if "earlier, in short" in talk.messages[1].text]
     assert f'The request now ({how}): "click all of them"' in short[0].messages[1].text

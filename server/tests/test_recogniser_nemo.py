@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+from array import array
 
 import pytest
 from made_up_nemo import MadeUpNemo
@@ -99,6 +100,60 @@ def test_a_word_keeps_its_time_when_words_before_it_change():
     assert [(word, end) for word, _, end in last.words] == [
         ("Make", 1.0), ("25", 1.0), ("this,", 2.5), ("please.", 3.0),
     ]  # fmt: skip
+
+
+SECOND = 32_000  #: Bytes of sound.
+
+
+def begins(loud, *deltas, seconds=4.0, piece=640, level=6_000):
+    """Where each word is placed. ``loud``: from which second to which somebody speaks."""
+
+    def sample(n):
+        is_loud = any(a <= n / 16_000 < b for a, b in loud)
+        return (level if is_loud else 30) * (1 if n % 2 else -1)
+
+    raw = array("h", map(sample, range(int(seconds * 16_000)))).tobytes()
+
+    async def spoken():
+        for start in range(0, len(raw), piece):
+            yield raw[start : start + piece]
+
+    steps = [(int(at * SECOND), "delta", text) for text, at in deltas]
+    texts = hear(MadeUpNemo(steps, last="".join(text for text, _ in deltas), places=True), spoken())
+    return [round(begin, 2) for _, begin, _ in texts[-1].words]
+
+
+def test_a_word_after_a_pause_begins_where_its_sound_does():
+    """ "Move this", a pause, "here". The recogniser takes longer over the second word than over the first."""
+    assert begins([(0.5, 0.8), (2.0, 2.3)], ("this", 1.2), (" here", 2.9)) == [0.5, 2.0]
+
+
+def test_without_a_pause_a_word_begins_where_the_one_before_it_ended():
+    assert begins([(0.5, 1.7)], ("make", 1.0), (" this", 1.3), (" blue", 1.6)) == [0.5, 0.8, 1.1]
+
+
+def test_words_that_are_written_down_together_share_the_time():
+    assert begins([(0.5, 1.3)], ("make this", 1.5)) == [0.5, 0.9]
+    assert begins([(0.5, 0.8), (2.0, 2.6)], ("move", 1.0), (" over here", 2.8)) == [0.5, 2.0, 2.3]
+
+
+def test_a_click_inside_a_pause_is_no_word():
+    assert begins([(0.5, 0.8), (1.5, 1.51), (2.0, 2.3)], ("this", 1.0), (" here", 2.6)) == [0.5, 2.0]
+
+
+def test_the_pieces_of_the_sound_can_have_any_length():
+    [begin] = begins([(1.0, 1.4)], ("here", 1.9), piece=1_035)
+    assert begin == 1.0
+
+
+def test_where_the_sound_says_nothing_the_word_is_placed_by_the_usual_delay():
+    assert begins([], ("here", 2.0)) == [1.55]
+    assert begins([(1.0, 1.4)], ("here", 2.0), level=40) == [1.55], "too soft to tell"
+
+
+def test_a_word_is_never_placed_further_back_than_a_word_can_be_long():
+    """A hum of the room is no word of 10 s."""
+    assert begins([(0.0, 4.0)], ("here", 3.0)) == [2.55]
 
 
 def test_no_word_has_a_time_if_one_of_them_has_none():

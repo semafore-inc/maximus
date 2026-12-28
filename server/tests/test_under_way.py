@@ -61,7 +61,8 @@ def test_a_screen_that_does_not_change_holds_nothing_up_for_long():
 
 
 def test_each_step_is_mentioned_once():
-    note = twice(0.6, 0.5).model.asked[2].messages[-1].text
+    # Both still run when the model is asked: longer than anybody waits for a result before asking.
+    note = twice(0.7, 0.5).model.asked[2].messages[-1].text
     assert note.count('not sent again: click "Budget 2026"') == 1
     assert note.count('not sent again: click "Open"') == 1
 

@@ -6,6 +6,8 @@ public enum Missing: Sendable, Equatable {
     case server
     /// This copy was made without the connection to one.
     case connection
+    /// The server in this app has no key for the model.
+    case key
     /// - Parameter wasAllowed: macOS allowed it before. Its entry then belongs to a copy with another signature, or was turned off.
     case permission(Permission, wasAllowed: Bool)
 
@@ -17,6 +19,7 @@ public enum Missing: Sendable, Equatable {
         switch self {
         case .server: "Choose where Maximus runs first. Nothing was sent."
         case .connection: "This copy of Maximus was made without the connection to a server. Nothing was sent."
+        case .key: "Maximus needs your OpenRouter key first. Nothing was sent."
         case .paused: "Your screen is paused, so Maximus cannot see it. Nothing was sent."
         case .permission(.microphone, _): "Maximus cannot hear you, because macOS does not allow it the microphone."
         case .permission(.accessibility, let wasAllowed):
@@ -33,6 +36,7 @@ public enum Missing: Sendable, Equatable {
         switch self {
         case .server: "Choose…"
         case .connection: nil
+        case .key: "Enter it…"
         case .permission: "Allow…"
         case .paused: "Continue and ask"
         }

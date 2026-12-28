@@ -476,8 +476,10 @@ import Testing
         #expect(server.paces.last == .some(2) && server.pictures == 1, "the pictures go on as they are")
         seen(1, rate: 30)
         #expect(server.paces.last == .some(10))
+        #expect(session.pictureNumbers.sends && session.pictureNumbers.rate == 10, "the person can see the rate in use")
         session.pauseScreen(true)
         #expect(server.paces.last == .some(nil))
+        #expect(!session.pictureNumbers.sends && session.pictureNumbers.rate == nil)
     }
 
     @Test func whatTheCoreSaysIsRead() throws {

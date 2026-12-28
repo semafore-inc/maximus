@@ -61,6 +61,8 @@ struct PictureGate {
     public var onFailure: ((CaptureFailure) -> Void)?
     public var onMissing: (() -> Void)?
     private let hidden: @MainActor () -> Set<String>
+    /// Says which display to show. Without it, the main one.
+    private let watch: DisplayWatch?
     private var stream: SCStream?
     private var receiver: Receiver?
     private var gate = PictureGate()
@@ -69,7 +71,65 @@ struct PictureGate {
     private var turn = 0
     private var isRefreshing = false
 
-    public init(hidden: @escaping @MainActor () -> Set<String>) { self.hidden = hidden }
+    public init(watch: DisplayWatch? = nil, hidden: @escaping @MainActor () -> Set<String>) {
+        (self.watch, self.hidden) = (watch, hidden)
+        super.init()
+        watch?.onTurn = { [weak self] _ in self?.turned() }
+    }
+
+    /// A step is about to be carried out on this display, so the pictures have to show it.
+    public func show(display: Int) { watch?.step(on: display) }
+
+    /// No sharp view is larger than this on its longer side, in pixels.
+    static let mostDetailSide = 2048
+
+    /// - Parameters:
+    ///   - size: the size of the display in points.
+    ///   - scale: how many pixels a point has there.
+    static func detailSettings(for part: ScreenPart, display size: CGSize, scale: CGFloat) -> SCStreamConfiguration {
+        let settings = SCStreamConfiguration()
+        let rect = part.rect(in: size)
+        let fit = min(1, CGFloat(mostDetailSide) / max(1, max(rect.width, rect.height) * scale))
+        settings.sourceRect = rect
+        settings.width = max(1, Int((rect.width * scale * fit).rounded()))
+        settings.height = max(1, Int((rect.height * scale * fit).rounded()))
+        settings.showsCursor = false
+        settings.capturesAudio = false
+        return settings
+    }
+
+    /// One picture of a part, with every pixel. The system leaves the same apps and windows out of it as out of the others.
+    public func detail(of part: ScreenPart, display: Int, reply: @escaping @MainActor (CGImage?) -> Void) {
+        guard wanted, Self.isAllowed else { return reply(nil) }
+        let mine = turn
+        Task { reply(await sharp(part, display, mine)) }
+    }
+
+    private func sharp(_ part: ScreenPart, _ display: Int, _ mine: Int) async -> CGImage? {
+        // Only of the display that the pictures show: the view belongs to them.
+        guard let (filter, privacy, size, number) = try? await makeFilter(), number == display, turn == mine else { return nil }
+        let settings = Self.detailSettings(for: part, display: size, scale: CGFloat(filter.pointPixelScale))
+        guard let image = try? await SCScreenshotManager.captureImage(contentFilter: filter, configuration: settings), turn == mine else {
+            return nil
+        }
+        // An app that opened since could be in it.
+        let running = NSWorkspace.shared.runningApplications.map { ($0.processIdentifier, $0.bundleIdentifier) }
+        return privacy.allows(running: running, hidden: hidden(), own: ProcessInfo.processInfo.processIdentifier) ? image : nil
+    }
+
+    /// The pictures have to show another display. A new stream makes them, so none from the old one can be taken for it.
+    private func turned() {
+        guard wanted else { return }
+        turn += 1
+        let old = stream
+        (stream, receiver) = (nil, nil)
+        gate.privacy = Privacy(leftOut: [])
+        let mine = turn
+        Task {
+            try? await old?.stopCapture()
+            await open(mine)
+        }
+    }
 
     public static var isAllowed: Bool { CGPreflightScreenCaptureAccess() }
 
@@ -108,10 +168,10 @@ struct PictureGate {
     private func open(_ mine: Int) async {
         guard Self.isAllowed else { return fail(CaptureFailure("Screen Recording is not allowed yet", .lasting), mine) }
         do {
-            let (filter, privacy, size) = try await makeFilter()
+            let (filter, privacy, size, display) = try await makeFilter()
             guard turn == mine, stream == nil else { return }
             let receiver = Receiver { [weak self] image, changed, taken, sketch in
-                self?.received(image, changed, taken, mine, sketch)
+                self?.received(image, changed, taken, mine, sketch, display: display)
             }
                 failed: { [weak self] in self?.fail($0, mine) }
                 missed: { [weak self] in if self?.turn == mine { self?.onMissing?() } }
@@ -127,9 +187,13 @@ struct PictureGate {
         }
     }
 
-    private func makeFilter() async throws -> (SCContentFilter, Privacy, CGSize) {
+    /// - Returns: also the number of the display that the filter shows.
+    private func makeFilter() async throws -> (SCContentFilter, Privacy, CGSize, Int) {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
-        guard let display = content.displays.first(where: { $0.displayID == CGMainDisplayID() }) else {
+        let wanted = watch.flatMap { watch in watch.id.map { (id: $0, number: watch.shown) } }
+        let found = wanted.flatMap { wanted in content.displays.first { $0.displayID == wanted.id }.map { ($0, wanted.number) } }
+        // A display that has just gone is still named for a moment. The main one is always number 1.
+        guard let (display, number) = found ?? content.displays.first(where: { $0.displayID == CGMainDisplayID() }).map({ ($0, 1) }) else {
             throw CocoaError(.featureUnsupported)
         }
         let names = hidden()
@@ -137,17 +201,19 @@ struct PictureGate {
         let out = content.applications.filter { $0.processID == own || names.contains($0.bundleIdentifier) }
         return (
             SCContentFilter(display: display, excludingApplications: out, exceptingWindows: []),
-            Privacy(leftOut: Set(out.map(\.processID))), CGSize(width: display.width, height: display.height)
+            Privacy(leftOut: Set(out.map(\.processID))), CGSize(width: display.width, height: display.height), number
         )
     }
 
-    func received(_ image: CGImage, _ changed: [CGRect], _ takenAt: UInt64?, _ mine: Int, _ sketch: ScreenSketch? = nil) {
+    func received(
+        _ image: CGImage, _ changed: [CGRect], _ takenAt: UInt64?, _ mine: Int, _ sketch: ScreenSketch? = nil, display: Int = 1
+    ) {
         guard turn == mine else { return }
         let running = NSWorkspace.shared.runningApplications.map { ($0.processIdentifier, $0.bundleIdentifier) }
         switch gate.judge(running: running, hidden: hidden(), own: ProcessInfo.processInfo.processIdentifier) {
         case .send(let number, let isFull):
             onFrame?(CapturedFrame(
-                number: number, display: 1, image: image, changed: isFull ? [] : changed, isFull: isFull, takenAt: takenAt,
+                number: number, display: display, image: image, changed: isFull ? [] : changed, isFull: isFull, takenAt: takenAt,
                 sketch: sketch))
         case .lookAgain:
             onMissing?()
@@ -164,7 +230,7 @@ struct PictureGate {
         isRefreshing = true
         Task {
             defer { isRefreshing = false }
-            guard let (filter, next, _) = try? await makeFilter() else { return }
+            guard let (filter, next, _, _) = try? await makeFilter() else { return }
             guard (try? await stream.updateContentFilter(filter)) != nil else { return }
             // Pictures made before the change may still be on their way.
             try? await Task.sleep(for: .milliseconds(250))

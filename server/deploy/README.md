@@ -60,7 +60,8 @@ first deployment, `release.py` says how to add it. Leave out `--service` to go b
   in between would lose that task and make the next session wait.
 - **Read [what goes to the service](PRIVACY.md#with-a-hosted-model).**
 - **The log cannot be read there.** While a copy holds a secret, Semafore keeps back all of its output. To see speeds and
-  costs, run the server somewhere else.
+  costs, run the server somewhere else. Which semafore a copy runs, and how many pictures a second it lets through, it
+  tells each app in `maximus.ready`: see [which semafore runs](../README.md#which-semafore-runs).
 
 The image holds no key and no weights, so it can be public. The workflow
 [`server-image`](../../.github/workflows/server-image.yml) puts it on GitHub's registry, as `ghcr.io/OWNER/REPOSITORY-server` with
@@ -114,6 +115,7 @@ docker compose up --build
 | `MAXIMUS_PLACES` | Sessions at once. Default: 8, a guess until it is measured |
 | `MAXIMUS_SLOW_SECONDS` | Nobody new gets in while answers take longer than this to begin. Default: 0.8, and 60 with a hosted model |
 | `MAXIMUS_MODEL_SERVICE`, `MAXIMUS_MODEL_...`, `MAXIMUS_READ_AHEAD` | [A hosted model](../SELF_HOSTING.md#a-hosted-model) instead of vLLM. `MAXIMUS_HOSTED_MODEL` still names the file, which says how to ask it |
+| `MAXIMUS_ASK_ABOUT_INTENT` | `yes` has the model judge each step that the server doubts belongs to the request. Default: `no` |
 | `MAXIMUS_STOP_SECONDS` | From the signal to stop until the end. Default: 4.5, because Semafore gives 5 |
 | `MAXIMUS_IDLE_SECONDS` | A session in which neither side says anything ends after this. Default: 600. On Semafore, `app.json` sets it |
 | `MAXIMUS_REST_MINUTES` | Who has had no open request for this long makes room when every place is taken. Default: 30 |
@@ -150,6 +152,76 @@ for CUDA 13.2, which is made for driver 595. On your own machine, set
 **There is no speech engine in the image yet**, because none was chosen and the published semafore 0.1.1 has no live
 speech. Until then the server hears only words that the app recognises itself.
 
+## Which revisions run
+
+Nobody can judge a running Maximus without knowing what runs. So every server says it, in three places:
+
+- **In its log, once at the start,** in one line: `revisions: server 0.1.0 (def305f1c2ab); semafore 0.1.1, pictures 1 a
+  second, of at most 256 KiB, always whole; action model holo4 at this computer; no checking model; no speech
+  recogniser`.
+- **To each app, in `maximus.ready`,** as `revisions` and `runtime`: see [the contract](../../contract/README.md#which-revisions-run).
+  The Mac app shows it under **Settings > About**, next to its own revisions, and **Copy** there gives all of it as text.
+  This also works at Semafore, where the log of a copy with a secret cannot be read.
+- **To you, from a terminal,** for a server that is yours and takes a token:
+
+  ```bash
+  MAXIMUS_TOKEN=... python3 server/deploy/revisions.py maximus.example.com --my-own-server
+  ```
+
+  It connects like an app, reads `maximus.ready` and leaves. It asks no model anything, and takes one place for a moment.
+  It prints the same lines, a line that starts with `!` for what matters (an older semafore, a server that says nothing),
+  and whether the server runs the commit of your checkout, or the one that `--commit` names. `--ask-for-token` asks for
+  the token in place of the variable, and `--json` prints what the server said as it came. It needs `semafore` installed,
+  as the server does. **Ask only a server of your own.** A server behind a sign-in, such as an app at Semafore, cannot be
+  asked this way: use the app.
+
+Of an address, the server tells only the name of the host, and never a key. `provider` is `this computer` for a model
+beside the server.
+
+**The revision of the server** is a commit, with `+changes` if the source differed from it:
+
+| Built how | Where the commit comes from |
+|---|---|
+| `release.py` | It writes the commit of your checkout into the app, as `src/maximus_server/REVISION` |
+| An image of your own | `docker build --build-arg MAXIMUS_REVISION="$(git rev-parse HEAD)" ...`. The workflow `server-image` does that |
+| From a checkout, without an image | The server asks git when it starts |
+| Anything else | `revision unknown`. The version of the package, `0.1.0`, is all that is known then |
+
+### Which semafore a build gets
+
+A build from the lock files gets **semafore 0.1.1: pictures 1 a second, of at most 256 KiB, always whole**, and no
+speech recogniser of the server. That is every image of this folder, every deployment with `release.py`, and CI.
+
+The server is written for **semafore 0.2.0: pictures 4 a second, of at most 1024 KiB, only what changed**, and live
+speech. It runs with both, and does without on the older one.
+
+**0.2.0 is not on the package index**, so no lock file can name it: a lock file needs the checksums of a published
+file. Until it is published, a build gets it only from a file that you made yourself:
+
+1. In the source of semafore, `maturin build --release` in `python/` makes the file, a wheel, for the computer that it
+   runs on. For an image, make it on Linux, for the processor of the image.
+2. Without an image: install the lock file as usual, and then the file over it:
+   `pip install --no-deps path/to/semafore-0.2.0-*.whl`. [`voice-on-mac.sh`](../README.md#on-a-mac) does this on a Mac.
+3. With an image: build the usual one, and put the file on top in a second, small one:
+
+   ```dockerfile
+   FROM maximus:light
+   USER 0
+   COPY semafore-0.2.0-*.whl /tmp/
+   RUN pip install --no-cache-dir --no-deps /tmp/semafore-0.2.0-*.whl && rm /tmp/semafore-0.2.0-*.whl
+   USER 65532:65532
+   ```
+
+   `release.py` does not do this, and CI does not build such an image, so nothing but the server itself tells you
+   that it worked: look at the line in its log, or ask it as above. Such an image is yours to keep track of.
+
+**When 0.2.0 is published,** `tests/test_which_runtime.py` of the server says what to change, one failure at a time:
+write the four lock files again with `--upgrade-package semafore` ([below](#tests), and in [the server's
+README](../README.md#which-semafore-runs)), set `LOCKED` and `FROM_LOCKS` in
+[`newer.py`](../src/maximus_server/newer.py) to what the tests then show, and change the first sentence of this section.
+From then on every build gets it, the steps above are not needed, and this section shrinks to one sentence. The same
+tests fail if a lock file, `newer.py`, `pyproject.toml` and the documents ever name different releases.
+
 ## Files
 
 | File | Its job |
@@ -161,6 +233,7 @@ speech. Until then the server hears only words that the app recognises itself.
 | [`stopping.py`](src/maximus_hosting/stopping.py) | The orderly end |
 | [`src/maximus_signin/`](src/maximus_signin/) | The sign-in service |
 | [`rehearsal/`](rehearsal/) | The made-up surroundings |
+| [`revisions.py`](revisions.py) | Asks a server of yours [which revisions it runs](#which-revisions-run) |
 
 ## Tests
 

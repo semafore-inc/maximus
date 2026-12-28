@@ -12,7 +12,8 @@ from real import IS_THROWN_AWAY
 HERE = Path(__file__).resolve().parent
 # These use stand-ins for every tool that could reach a keychain, or no such tool. Think twice before you add one.
 # Whole classes, so a new test inside one of them runs on every Mac without a word from here. Each says what it must not do.
-HARMLESS = {"test_licences.LicencesTest", "test_release.FilesTest", "test_release.ReleaseTest", "test_safe.SafeTest"}
+HARMLESS = {"test_about.ClientRevisionTest", "test_licences.LicencesTest", "test_release.FilesTest", "test_release.ReleaseTest", "test_safe.SafeTest",
+            "test_start.StartTest"}
 LIST = """
 import json, sys, unittest
 def cases(suite):

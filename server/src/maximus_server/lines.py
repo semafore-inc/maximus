@@ -11,7 +11,9 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from .controls import Control
 from .messages import Action, Target
+from .prompt import quoted
 
 MAX_LINE_CHARS = 16_000
 MAX_LABEL_CHARS = 200
@@ -29,18 +31,27 @@ _TOKENS = re.compile(r'(?:[^\s"]+|"(?:[^"\\\x00-\x1f]|\\.)*")(?=\s|$)')
 _NUMBER = re.compile(r"-?[0-9]{1,5}")
 _ROLE = re.compile(r"[a-z][a-z_]{0,31}")
 _SHORT_ID = re.compile(r"a[0-9]{1,9}")
+#: What the model may have meant as a reference. Whether there is such a one, only the list can tell.
+_REFERENCE = re.compile(r"[A-Za-z]+[0-9]+")
 
 
 #: What the model is told about each reason, so that it does not write the same again.
 FAULTS = {
     "bad_key": "write a key like cmd+s or enter",
+    "bad_mode": "after mode comes one of do, show, help or watch",
     "bad_number": "X, Y, W and H are whole numbers",
     "bad_text": "a text or a LABEL is one JSON string in quotes, and ROLE one small word without them",
     "out_of_range": "X, Y, W and H run from 0 to 1000",
+    "gone_reference": (
+        "a control given by reference is gone, moved or another one now. Look at the newest picture and list"
+    ),
     "too_long": "a text was too long",
     "cut_off": "the answer was too long and ended in the middle of a line",
+    "unknown_reference": "no such reference is in the list of controls. Copy it from there",
     "unknown_verb": "each step goes on a line of its own that begins with one of the words of the format",
-    "wrong_fields": "something was missing or too much. ROLE and LABEL are never left out",
+    "wrong_fields": (
+        "something was missing or too much. After X Y come ROLE and LABEL, and after a reference neither"
+    ),
 }
 
 
@@ -202,11 +213,75 @@ _WORDS: dict[str, tuple[int, ...]] = {
     "done": (0, 1),
     "say": (1,),
     "remember": (1,),
+    "plan": (1,),
+    "checkpoint": (0,),
     "ask": (1,),
     "title": (1,),
     "change": (1,),
     "fail": (1,),
 }
+
+
+# ---- references to controls -----------------------------------------------------------------------
+
+Find = Callable[[str], Control]  #: The control of a reference. Raises :class:`BadLine` if there is none.
+
+_CLICKS = frozenset({"click", "double", "right"})
+_DRAWS_AT_ONE = frozenset({"point", "highlight", "circle"})
+_FROM_TO = frozenset({"drag", "arrow"})
+
+
+def _named(control: Control) -> str:
+    return f"{control.role.replace(' ', '_')} {quoted(control.label)}"
+
+
+def _place(control: Control) -> str:
+    return f"{control.x} {control.y}"
+
+
+def can_be_named(role: str, label: str) -> bool:
+    """Whether a step can name a control like this at all."""
+    try:
+        _target(role.replace(" ", "_"), quoted(label))
+    except BadLine:
+        return False
+    return True
+
+
+def spell_out(line: str, find: Find) -> str:
+    """The same line with the place, role and name of each control that it gives by reference.
+
+    A line without references comes back as it is. After a reference comes nothing but a text, so that a line
+    cannot say two things about one control.
+    """
+    verb = line.split(maxsplit=1)[0] if line.strip() else ""
+    if verb not in _CLICKS | _DRAWS_AT_ONE | _FROM_TO | {"type", "note"}:
+        return line
+    try:
+        fields = _split(line)[1:]
+    except BadLine:
+        return line  # it is refused for that
+    if verb in ("double", "right") and fields[:1] == ["click"]:
+        fields = fields[1:]
+    count = 2 if verb in _FROM_TO else 1
+    if not any(_REFERENCE.fullmatch(one) for one in fields[:count]):
+        return line
+    refs, texts = fields[:count], fields[count:]
+    if not all(_REFERENCE.fullmatch(one) for one in refs) or not _fits(verb, len(refs), texts):
+        raise BadLine("wrong_fields")
+    controls = [find(one) for one in refs]
+    places = "" if verb == "type" else " ".join(map(_place, controls))
+    names = _named(controls[0]) if verb in _CLICKS | {"type", "drag"} else ""
+    return " ".join(part for part in (verb, places, names, *texts) if part)
+
+
+def _fits(verb: str, refs: int, texts: list[str]) -> bool:
+    """Whether as much follows the references as this verb takes."""
+    if any(not one.startswith('"') for one in texts) or refs != (2 if verb in _FROM_TO else 1):
+        return False
+    if verb in ("type", "note"):
+        return len(texts) == 1
+    return len(texts) <= (0 if verb in _CLICKS | {"drag"} else 1)
 
 
 #: Steps that others may build on: a text that never went into its field, or a click before it.
@@ -225,7 +300,8 @@ _LABEL_AND_MORE = re.compile(
 )
 #: Only before a step that says where: "wait" or "key enter" can be the middle of a text with quotes in it.
 _TEXT_AND_MORE = re.compile(
-    rf"(?:type\s[^\"]*{_STRING.pattern}|remember|say|title)\s+{_STRING.pattern}"
+    rf"(?:type\s[^\"]*{_STRING.pattern}|type\s+{_REFERENCE.pattern}|remember|say|title)"
+    rf"\s+{_STRING.pattern}"
     r"(?=(?:click|double|right|drag|scroll|type|open)\s)"
 )
 
@@ -245,6 +321,11 @@ def _split(line: str) -> list[str]:
     return tokens
 
 
+def _any_control(_: str) -> Control:
+    """Stands for the control of a reference where only the form of a line counts."""
+    return Control("any", "control", 0, 0)
+
+
 def apart(line: str) -> list[str]:
     """Two whole steps on one line, where only the line break between them is missing.
 
@@ -256,14 +337,14 @@ def apart(line: str) -> list[str]:
     parts = [line[: found.end()], *apart(line[found.end() :])]
     try:
         for part in parts:
-            parse_line(part)
+            parse_line(spell_out(part, _any_control))
     except BadLine:
         return [line]
     return parts
 
 
 def parse_line(line: str) -> Line:
-    """Reads one line, or raises :class:`BadLine`."""
+    """Reads one line, or raises :class:`BadLine`. :func:`spell_out` turns references into places before."""
     verb = line.split(maxsplit=1)[0] if line.strip() else ""
     if verb not in _ACTIONS and verb not in _WORDS:
         raise BadLine("unknown_verb")
@@ -281,8 +362,9 @@ def parse_line(line: str) -> Line:
 class LineAssembler:
     """Turns streamed pieces into whole lines, each one as soon as it ends."""
 
-    def __init__(self, max_chars: int = MAX_LINE_CHARS) -> None:
-        self._max = max_chars
+    def __init__(self, max_chars: int = MAX_LINE_CHARS, *, as_written: bool = False) -> None:
+        """``as_written`` keeps blank lines and the spaces around a line, for whoever joins them."""
+        self._max, self._as_written = max_chars, as_written
         self._held = ""
         self._skipping = False
         self.too_long = 0
@@ -298,6 +380,8 @@ class LineAssembler:
                 self._skipping = False
             elif len(line) > self._max:
                 self.too_long += 1
+            elif self._as_written:
+                out.append(line)
             elif line.strip():
                 out.extend(apart(line.strip()))
         self._keep(rest)
@@ -314,11 +398,71 @@ class LineAssembler:
 
     def finish(self, *, complete: bool) -> list[str]:
         """Ends the stream. The last line counts only if the model ended there by itself."""
-        rest, self._held = self._held.strip(), ""
+        held, self._held = self._held, ""
+        rest = held.strip()
         skipping, self._skipping = self._skipping, False
         if not rest or skipping:
             return []
         if complete:
-            return apart(rest)
+            return [held] if self._as_written else apart(rest)
         self.cut_off += 1
         return []
+
+
+_PIECE = re.compile(r'"(?:[^"\\]|\\.)*"|\S+')
+_KNOWN = frozenset(
+    [
+        "click",
+        "double",
+        "right",
+        "type",
+        "point",
+        "highlight",
+        "circle",
+        "drag",
+        "scroll",
+        "key",
+        "open",
+        "arrow",
+        "note",
+        "clear",
+        "say",
+        "remember",
+        "plan",
+        "checkpoint",
+        "title",
+        "mode",
+        "wait",
+        "ignore",
+        "ask",
+        "change",
+        "done",
+        "fail",
+        "look",
+        "do",
+        "show",
+        "help",
+        "watch",
+    ]
+)
+
+
+def shape_of(raw: str) -> str:
+    """The kinds of pieces of a line, for the log: its verb if it is one of ours, and no other word of it."""
+    kinds = []
+    for piece in _PIECE.findall(raw.strip())[:12]:
+        if piece.startswith('"'):
+            kinds.append("TEXT" if piece.endswith('"') and len(piece) > 1 else "OPEN_TEXT")
+        elif piece.lower() in _KNOWN:
+            kinds.append(piece.lower())
+        elif re.fullmatch(r"-?\d+(\.\d+)?", piece):
+            kinds.append("N")
+        elif re.fullmatch(r"[A-Z]{1,2}\d{1,3}", piece):
+            kinds.append("REF")
+        elif re.fullmatch(r"[a-z]\d{1,3}", piece):
+            kinds.append("STEP")
+        elif re.fullmatch(r"[a-z_]+", piece):
+            kinds.append("word")
+        else:
+            kinds.append("other")
+    return " ".join(kinds) or "empty"

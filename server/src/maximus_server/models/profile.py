@@ -29,6 +29,10 @@ TESTED_WITH = "tested_with"
 #: Who is asked there, the first choice first, if that is not who it was tested with.
 PROVIDERS = "providers"
 MOST_THINKING = 32_000
+#: What helps a hosted service to know the start of a question again. Many do that without any help.
+#: ``session`` sends a made-up name for each session, so that its questions reach the same machine.
+#: ``marks`` says up to where a question can be remembered. Some charge more for reading what is marked.
+HINTS = SESSION, MARKS = ("session", "marks")
 
 
 @dataclass(frozen=True)
@@ -44,6 +48,7 @@ class Profile:
     held: bool = False  #: Whether the model server holds it to the line format while it writes.
     tested_with: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))  #: See above.
     providers: tuple[str, ...] = ()
+    hints: tuple[str, ...] = ()  #: Of :data:`HINTS`. Only a hosted service gets them.
 
 
 DEFAULT = Profile()
@@ -66,7 +71,8 @@ def profile_from(live: object) -> Profile:
     if not isinstance(providers, list) or not all(isinstance(name, str) and name for name in providers):
         raise BadSettings(f"`live.{PROVIDERS}` must be a list of names")
     tested = MappingProxyType(dict(live.get(TESTED_WITH, {})))
-    return Profile(**known, tested_with=tested, providers=tuple(providers))
+    named = {**known, "hints": tuple(known.get("hints", ()))}
+    return Profile(**named, tested_with=tested, providers=tuple(providers))
 
 
 def _is_number(value: object, low: float, high: float, kinds: type | tuple[type, ...]) -> bool:
@@ -77,6 +83,10 @@ def _is_names(value: object) -> bool:
     return isinstance(value, Mapping) and all(isinstance(text, str) for text in value.values())
 
 
+def _is_hints(value: object) -> bool:
+    return isinstance(value, list) and all(value.count(hint) == 1 and hint in HINTS for hint in value)
+
+
 _CHECKS: Mapping[str, tuple[Any, str]] = MappingProxyType({
     "request": (
         lambda v: isinstance(v, Mapping) and not v.keys() & _OURS,
@@ -85,6 +95,7 @@ _CHECKS: Mapping[str, tuple[Any, str]] = MappingProxyType({
     "think_tokens": (lambda v: _is_number(v, 0, MOST_THINKING, int), f"a whole number up to {MOST_THINKING}"),
     "temperature": (lambda v: _is_number(v, 0, 2, (int, float)), "a number from 0 to 2"),
     "places": (lambda v: v in (THOUSANDTHS, PIXELS), f"{THOUSANDTHS} or {PIXELS}"),
+    "hints": (_is_hints, f"a list with any of {', '.join(HINTS)}, each only once"),
     "held": (lambda v: isinstance(v, bool), "true or false"),
 })  # fmt: skip
 

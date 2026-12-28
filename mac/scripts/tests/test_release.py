@@ -24,6 +24,10 @@ SECRETS = {
 }
 FRAMEWORK = "Contents/Frameworks/Sparkle.framework/Versions/B"
 CONNECTION = b"$s14SemaforeClient12AgentSessionC"
+SERVERS = [f"Contents/Resources/Server/{kind}" for kind in ("arm64", "x86_64")]
+PYTHON = "bin/python3.13"
+LIBRARIES = ("lib/python3.13/lib-dynload/_json.cpython-313-darwin.so", "lib/python3.13/site-packages/semafore/_native.abi3.so")
+SERVER_PARTS = [f"{server}/{part}" for server in SERVERS for part in (PYTHON, *LIBRARIES)]
 PARTS = ["Contents/MacOS/Maximus", f"{FRAMEWORK}/Sparkle", f"{FRAMEWORK}/Autoupdate", f"{FRAMEWORK}/Updater.app/Contents/MacOS/Updater"]
 
 # Notes the call and what came in, and answers as the real tool would.
@@ -56,6 +60,11 @@ elif me == "codesign" and "--library-constraint" in args:
 elif me == "swift":
     print((folder / "public").read_text())
 elif me == "hdiutil":
+    busy = folder / "busy"
+    if busy.exists() and int(busy.read_text()) > 0:
+        busy.write_text(str(int(busy.read_text()) - 1))
+        if "-quiet" not in args: print("hdiutil: create failed - Resource busy", file=sys.stderr)
+        sys.exit(1)
     source = Path(args[args.index("-srcfolder") + 1])
     kept = folder / "image"
     shutil.rmtree(kept, ignore_errors=True); shutil.copytree(source, kept, symlinks=True)
@@ -74,7 +83,7 @@ class ReleaseTest(unittest.TestCase):
         self.tools, self.out, self.temporary = (self.folder / n for n in ("tools", "out", "tmp"))
         for folder in (self.tools, self.out, self.temporary):
             folder.mkdir()
-        for name in ("security", "codesign", "xcrun", "swift", "hdiutil", "generate_appcast", "sign_update", "spctl", "cargo", "rustup", "rustc", "git"):
+        for name in ("security", "codesign", "xcrun", "swift", "hdiutil", "sleep", "generate_appcast", "sign_update", "spctl", "cargo", "rustup", "rustc", "git"):
             (self.tools / name).write_text(STAND_IN)
             (self.tools / name).chmod(0o755)
         (self.tools / "certificate").write_text(CERTIFICATE)
@@ -87,7 +96,7 @@ class ReleaseTest(unittest.TestCase):
         self.keys.write_bytes(plistlib.dumps({"CertificateSHA1": CERTIFICATE, "UpdatePublicKey": UPDATE_KEY}))
         self.app = self.out / "Maximus.app"
         # Small real programs, because the script looks at what kind of file each one is.
-        for part in PARTS:
+        for part in PARTS + SERVER_PARTS:
             place = self.app / part
             place.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile("/usr/bin/true", place)
@@ -128,6 +137,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.results(), [name, f"{name}.sha256"])
         self.assertIn("TRIAL COPY", self.said)
         self.assertEqual({c["tool"] for c in self.calls()}, {"codesign", "hdiutil"})
+        self.assertNotIn("created:", self.said)
         for call in self.calls("codesign"):
             if "--sign" in call["args"]:
                 self.assertEqual(call["args"][call["args"].index("--sign") + 1], "-")
@@ -146,6 +156,20 @@ class ReleaseTest(unittest.TestCase):
 
     def test_a_release_must_be_signed(self):
         self.assertNotEqual(self.finish(MAXIMUS_REQUIRE_SIGNED="1"), 0)
+        self.assertEqual(self.results(), [])
+
+    def test_a_disk_that_is_busy_for_a_moment_ends_no_release(self):
+        """macOS says that now and then, above all on GitHub's Macs."""
+        (self.tools / "busy").write_text("2")
+        self.assertEqual(self.finish(), 0, self.said)
+        self.assertEqual(len(self.calls("hdiutil")), 3)
+        self.assertIn(f"Maximus-{VERSION}-trial.dmg", self.results())
+
+    def test_an_image_that_cannot_be_made_says_why(self):
+        (self.tools / "busy").write_text("99")
+        self.assertNotEqual(self.finish(), 0)
+        self.assertIn("Resource busy", self.said)
+        self.assertEqual(len(self.calls("hdiutil")), 5)
         self.assertEqual(self.results(), [])
 
     def test_a_release_needs_nothing_from_apple(self):
@@ -178,6 +202,12 @@ class ReleaseTest(unittest.TestCase):
                 (self.tools / "calls.jsonl").unlink(missing_ok=True)
                 self.assertEqual(self.finish(secrets), 0, self.said)
                 signed = [c["args"] for c in self.calls("codesign") if "--sign" in c["args"]]
+                programs, signed = signed[:len(SERVER_PARTS)], signed[len(SERVER_PARTS):]
+                self.assertEqual({a[-1].split("Maximus.app/")[1] for a in programs}, set(SERVER_PARTS))
+                for args in programs:
+                    self.assertEqual(args[args.index("--options") + 1], "runtime")
+                    rights = args[args.index("--entitlements") + 1] if "--entitlements" in args else None
+                    self.assertEqual(rights, str(MAC / "App/Python.entitlements") if args[-1].endswith(PYTHON) else None)
                 self.assertEqual([Path(a[-1]).name for a in signed], ["Autoupdate", "Updater.app", "Sparkle.framework", "Maximus.app"])
                 for args in signed:
                     self.assertNotIn("--deep", args)
@@ -358,6 +388,27 @@ class ReleaseTest(unittest.TestCase):
         self.assertNotEqual(self.finish(SECRETS), 0)
         self.assertIn("Resources-extra", self.said)
         self.assertEqual(self.results(), [])
+
+    def test_an_unknown_program_in_the_server_is_refused(self):
+        for name in ("bin/python3.13-extra", "lib/python3.13/lib-dynload/x.dylib", "lib/python3.13/site-packages/new/x.cpython-313-darwin.so"):
+            with self.subTest(name):
+                place = self.app / SERVERS[0] / name
+                place.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile("/usr/bin/true", place)
+                self.assertNotEqual(self.finish(SECRETS), 0)
+                self.assertIn(name, self.said)
+                self.assertEqual(self.results(), [])
+                place.unlink()
+
+    def test_an_app_without_its_server_is_refused(self):
+        shutil.rmtree(self.app / SERVERS[1])
+        self.assertNotEqual(self.finish(SECRETS), 0)
+        self.assertIn("the server for x86_64 is missing", self.said)
+        self.assertEqual(self.results(), [])
+
+    def test_the_python_in_the_app_gets_no_right_of_the_app(self):
+        rights = plistlib.loads((MAC / "App/Python.entitlements").read_bytes())
+        self.assertEqual(rights, {"com.apple.security.cs.disable-library-validation": True})
 
     def test_a_name_that_hides_a_program_is_refused(self):
         for name in ("Contents/MacOS/Maximus:extra", "Contents/MacOS/a\nb"):

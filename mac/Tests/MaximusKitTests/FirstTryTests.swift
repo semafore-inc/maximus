@@ -87,8 +87,60 @@ import Testing
         #expect(session.unfinished == nil)
         fail()
         #expect(session.unfinished == "Open the garden page" && session.reply == "It did not work. Please have a look.")
-        #expect(session.words.state == "Not finished" && session.words.headline == "Check your screen, then ask again")
+        #expect(session.words.state == "Not finished" && session.words.headline == "It did not work. Please have a look.")
         #expect(session.words.buttons == [.talk, .settings])
+    }
+
+    @Test func aRequestGivenUpWithoutAWordStillSaysSomething() {
+        let session = session()
+        ready()
+        session.submit("Open the garden page")
+        server.task()
+        server.task(state: "failed")
+        #expect(session.unfinished == "Open the garden page" && session.reply.isEmpty)
+        #expect(session.words.state == "Not finished" && session.words.headline == NotFinished.noWord)
+    }
+
+    /// The core says how each step ended, so the bar can say what was done, also if the server gives up without a word.
+    @Test func withoutAWordTheBarSaysWhatTheStepsCameTo() {
+        let session = session()
+        ready()
+        session.submit("Mark the title")
+        server.task(rev: 2)
+        server.act("a1", ["kind": "note", "text": "Here"], rev: 2)
+        server.act("a2", ["kind": "click", "x": 500, "y": 500, "target": ["label": "Title", "role": "button"]], rev: 1)
+        #expect(server.statuses("a1") == ["done"] && server.statuses("a2") == ["stale"])
+        server.task(rev: 2, state: "failed")
+        #expect(session.trail.sentence == "I left a note, but could not click “Title”, because the request had changed meanwhile")
+        #expect(session.words.state == "Not finished" && session.words.headline == "Not finished. What happened is below")
+        // The next request starts with nothing done.
+        session.submit("Something else")
+        #expect(session.trail == Trail())
+    }
+
+    /// What was said after the first words belongs to the same request, and so do its steps.
+    @Test func moreWordsForTheSameRequestKeepItsSteps() {
+        let session = session()
+        ready()
+        session.submit("Mark the title")
+        server.task()
+        server.act("a1", ["kind": "note", "text": "Here"])
+        session.submit("and make it blue")
+        #expect(session.trail.done.count == 1)
+    }
+
+    /// The icon in the bar has no room for a sentence, and still has to say where the pictures end up.
+    @Test func thePlaceNextToTheEyeNamesWhereverPicturesGo() {
+        let session = session(at: "maximus.example.com")
+        ready()
+        #expect(session.screenPlace == "maximus.example.com")
+        ready(["hosted": "models.example.com"])
+        #expect(session.screenPlace == "maximus.example.com + 1 more", "two long names would both be cut")
+        #expect(session.looking.words.hasSuffix("From there, pictures go to models.example.com"), "the whole sentence is one press away")
+        ready(["hosted": "ai.test"])
+        #expect(session.screenPlace == "maximus.example.com → ai.test")
+        ready(["hosted": false])
+        #expect(session.screenPlace == "maximus.example.com")
     }
 
     @Test func itGoesAwayWithTheNextRequestAStopOrThePerson() {

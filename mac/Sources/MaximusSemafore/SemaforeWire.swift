@@ -318,6 +318,9 @@ extension TrackStatistics {
 }
 
 extension ServerConnection {
+    /// The protocol of the client library that this copy was built with, for the About section of the settings.
+    public static var clientProtocol: String { SemaforeClient.protocolVersion }
+
     /// A connection to a real server.
     public static func semafore(to place: ServerPlace, token: ServerToken?, clock: any SessionClock) -> ServerConnection {
         ServerConnection(clock: clock) { SemaforeWire(place: place, token: token) }

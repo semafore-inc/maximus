@@ -21,6 +21,9 @@ FROM python AS light
 COPY deploy/requirements.lock /tmp/
 RUN pip install --no-cache-dir --no-deps --only-binary :all: --require-hashes -r /tmp/requirements.lock
 COPY --from=server / /
+# Which commit this is, for whoever asks a running server. See src/maximus_server/revisions.py.
+ARG MAXIMUS_REVISION=
+ENV MAXIMUS_REVISION=${MAXIMUS_REVISION}
 ENV PYTHONPATH=/opt/maximus/src HOME=/tmp PORT=8765
 RUN python3 -c "import maximus_hosting.server, maximus_server.app"
 WORKDIR /tmp
@@ -62,6 +65,9 @@ RUN case "$CUDA_VERSION" in 12.*) \
             -r /tmp/maximus/requirements-cuda12.lock ;; esac \
     && rm -r /tmp/maximus
 COPY --from=server / /
+# Which commit this is, for whoever asks a running server. See src/maximus_server/revisions.py.
+ARG MAXIMUS_REVISION=
+ENV MAXIMUS_REVISION=${MAXIMUS_REVISION}
 # Everything that the engine writes goes to /tmp, so that the rest can be read-only. It only writes compiled code.
 ENV PYTHONPATH=/opt/maximus/packages:/opt/maximus/src PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PORT=8765 \
     HOME=/tmp XDG_CACHE_HOME=/tmp/cache HF_HOME=/tmp/huggingface VLLM_CACHE_ROOT=/tmp/vllm NUMBA_CACHE_DIR=/tmp/numba \

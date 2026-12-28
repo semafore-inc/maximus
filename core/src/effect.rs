@@ -105,9 +105,11 @@ impl Pictures {
 }
 
 pub(crate) fn check_target(action: &Action, number: u64) -> Value {
+    // An empty one tells the app that text is coming, so that it waits a moment for a field that is about to get the keyboard.
+    let unnamed = matches!(action.kind, Kind::Type { .. }).then(crate::action::Target::default);
     let mut effect = json!({
         "effect": "check_target", "id": action.id, "check": number, "frame": action.frame, "display": action.display,
-        "target": action.target().map(crate::action::Target::to_json),
+        "target": action.target().or(unnamed.as_ref()).map(crate::action::Target::to_json),
     });
     let points = match &action.kind {
         Kind::Click { at, .. } | Kind::Scroll { at, .. } => vec![("x", at.x), ("y", at.y)],

@@ -54,6 +54,8 @@ pub(super) struct Asks {
     unseen: BTreeSet<u64>,
     /// The server finished that request already. It counts once the person has said it to the end.
     finished: Option<u64>,
+    /// The request that the device carries out by itself. It shows no screen and waits for no server.
+    here: Option<u64>,
 }
 
 impl Asks {
@@ -67,7 +69,47 @@ impl Asks {
 
     /// Some of what is open may show the screen.
     pub(super) fn is_seen(&self) -> bool {
-        self.unsettled.keys().chain(&self.speaking).any(|ask| !self.unseen.contains(ask))
+        let shows = |ask: &&u64| !self.unseen.contains(ask) && Some(**ask) != self.here;
+        self.unsettled.keys().chain(&self.speaking).any(|ask| shows(&ask))
+    }
+
+    /// Something is open that the server has to answer.
+    pub(super) fn needs_server(&self) -> bool {
+        self.is_speaking() || self.unsettled.keys().any(|ask| Some(*ask) != self.here)
+    }
+
+    /// The person is saying the newest request, and nothing else is open.
+    pub(super) fn speaks_alone(&self) -> bool {
+        self.speaking == Some(self.newest) && self.unsettled.keys().all(|ask| Some(*ask) == self.speaking)
+    }
+
+    /// The device knows the words that the person is saying, and takes them for a request of its own.
+    pub(super) fn end_speech(&mut self, now: u64) {
+        let said = self.speaking;
+        self.stop_speaking(now);
+        said.into_iter().for_each(|ask| self.settle(ask));
+    }
+
+    /// A request that the device carries out by itself. Nobody has to answer it.
+    pub(super) fn typed_here(&mut self, now: u64) {
+        self.add(Ask { said: Some(now), answered: true, source: Source::Typed, since: now, carried: true, spared: 0 });
+        self.here = Some(self.newest);
+    }
+
+    /// The person has asked for something else since it was made.
+    pub(super) fn is_here_left_behind(&self) -> bool {
+        self.here.is_some_and(|ask| ask < self.newest)
+    }
+
+    pub(super) fn settle_here(&mut self) {
+        self.here.take().into_iter().for_each(|ask| self.settle(ask));
+    }
+
+    /// It becomes text that the person typed just now. False if it is settled, so that there is nothing to send.
+    pub(super) fn give_to_server(&mut self, now: u64) -> bool {
+        let Some(ask) = self.here.take().and_then(|ask| self.unsettled.get_mut(&ask)) else { return false };
+        (ask.said, ask.answered, ask.since, ask.carried) = (Some(now), false, now, true);
+        true
     }
 
     /// The server took these words up, and so the ones before, which may show the screen from now on.
@@ -117,7 +159,7 @@ impl Asks {
     }
 
     pub(super) fn has_typed(&self) -> bool {
-        self.unsettled.values().any(|ask| ask.source == Source::Typed)
+        self.unsettled.iter().any(|(number, ask)| ask.source == Source::Typed && Some(*number) != self.here)
     }
 
     fn add(&mut self, ask: Ask) {
@@ -178,7 +220,8 @@ impl Asks {
             words.spared = ask;
             words.answered = false;
         }
-        self.unsettled.retain(|number, other| *number > ask || other.is_spared(*number, ask));
+        let here = self.here;
+        self.unsettled.retain(|number, other| *number > ask || other.is_spared(*number, ask) || Some(*number) == here);
     }
 
     /// The end of the request `ask` ends the steps of this one, unless they came after the same news.

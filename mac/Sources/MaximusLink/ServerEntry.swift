@@ -13,10 +13,13 @@ public protocol ServerEntry: Sendable {
     var obstacle: String? { get }
     /// The app ended the last session itself, because nothing was running any more.
     func rested()
+    /// The server runs on this Mac, so it costs nothing to stay connected while nobody uses it.
+    var isOnThisMac: Bool { get }
 }
 
 extension ServerEntry {
     public var hasLimit: Bool { false }
+    public var isOnThisMac: Bool { false }
 }
 
 /// For one connection.
