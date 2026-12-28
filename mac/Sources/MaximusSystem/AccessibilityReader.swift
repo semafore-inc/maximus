@@ -19,17 +19,17 @@ struct ControlFinder: Sendable {
     let frontWindow: @Sendable (pid_t) throws -> Element?
 
     /// While one of Maximus's own panels has the keyboard, `focused` looks in the app in front, which gets it back.
-    static func real(isOwnKeyboard: @escaping @Sendable () -> Bool) -> ControlFinder {
+    static func real(isOwnKeyboard: @escaping @Sendable () -> Bool, isLeaving: @escaping @Sendable () -> Bool) -> ControlFinder {
         ControlFinder(
             isAllowed: { AXIsProcessTrusted() }, at: { Element.at($0) },
             focused: {
-                waitForOthers(isOwnKeyboard)
+                waitForOthers(isOwnKeyboard, isLeaving)
                 guard isOwnKeyboard() else { return try Element.everything.read(kAXFocusedUIElementAttribute) as? Element }
                 guard let front = NSWorkspace.shared.frontmostApplication else { throw NoAnswer() }
                 return try Element.app(front.processIdentifier).read(kAXFocusedUIElementAttribute) as? Element
             },
             focusedApp: {
-                waitForOthers(isOwnKeyboard)
+                waitForOthers(isOwnKeyboard, isLeaving)
                 let app = isOwnKeyboard() ? nil : Element.everything.element(kAXFocusedApplicationAttribute)?.node.owner
                 return app ?? NSWorkspace.shared.frontmostApplication.map(Owner.init)
             },
@@ -41,10 +41,11 @@ struct ControlFinder: Sendable {
 
     /// After the bar gave up the keyboard, macOS needs a moment to give it to the app in front. If that takes longer than
     /// this, the bar is what is read, and then nothing is typed.
-    private static func waitForOthers(_ isOwnKeyboard: () -> Bool) {
+    /// To bring another app to the front takes longer than to let go of a panel.
+    private static func waitForOthers(_ isOwnKeyboard: () -> Bool, _ isLeaving: () -> Bool) {
         let own = ProcessInfo.processInfo.processIdentifier
-        for _ in 0..<10 {
-            guard !isOwnKeyboard(), NSWorkspace.shared.frontmostApplication?.processIdentifier != own,
+        for _ in 0..<(isLeaving() ? 40 : 10) {
+            guard !isOwnKeyboard(), isLeaving() || NSWorkspace.shared.frontmostApplication?.processIdentifier != own,
                 Element.everything.element(kAXFocusedApplicationAttribute)?.node.owner?.isMaximus == true
             else { return }
             usleep(10_000)
@@ -79,7 +80,15 @@ public final class AccessibilityReader: TargetReading, @unchecked Sendable {
         let version = hidden.version
         queue.async { [self] in
             // Where a drag ends is not known to be harmless, so it always counts as needing a yes.
-            let reading = readNow(start, end: end, window: check.needsWindow || end != nil ? .always : .ifLikely)
+            var reading = readNow(start, end: end, window: check.needsWindow || end != nil ? .always : .ifLikely)
+            // Apps can report no focus briefly after a click or a shortcut. Retry reads only.
+            if start == nil, check.target != nil {
+                for _ in 0..<5 {
+                    guard !reading.at.found, !reading.at.own, reading.at != .hidden else { break }
+                    usleep(30_000)
+                    reading = readNow(start, end: end, window: check.needsWindow ? .always : .ifLikely)
+                }
+            }
             Task { @MainActor in
                 // The person hid an app in the meantime. What was read may be from it.
                 guard version == hidden.version else { return read(check, reply: reply) }
@@ -191,13 +200,20 @@ public final class AccessibilityReader: TargetReading, @unchecked Sendable {
             at: place, to: to, window: title, value: held.map { CardText.start($0, CardText.longestValue) },
             browserUI: BrowserParts.isBrowser(place.bundle) ? control.rolesUpward.flatMap(BrowserParts.isOwnPart) : nil,
             identity: control.identity, endIdentity: endIdentity, context: context ?? [])
+        if place.secure == false, !place.own {
+            reading.state = control.observedState
+            reading.scroll = element.observedScroll
+        }
         reading.isIncomplete = context == nil
         // For a button, the window is enough if it could be read and names no file that may be from long ago.
         if isRead, !isFocus, control.isPressable, context?.contains(where: { $0.name == WindowReader.fileName }) ?? true {
             around = Self.around(control, isHidden)
         }
         reading.around = around
-        if isFocus, ItemWords.fields.contains(control.role) { reading.field = (try? element.frame()) ?? nil }
+        if isFocus, ItemWords.fields.contains(control.role) {
+            reading.field = (try? element.frame()) ?? nil
+            reading.isEmptyField = held == nil && place.secure == false && control.isEmptyField
+        }
         reading.skippedWindow = use == .ifLikely && !isRead
         return reading
     }
@@ -265,6 +281,10 @@ enum Roles {
     ]
     /// A mouse that comes up on it could do something. A page can make a button of a group, a picture or plain words.
     static func isClickable(_ words: String) -> Bool { !calm.contains(words) }
+
+    /// Holds what is typed. Whatever else has the keyboard may do something with every letter, and a cell may open an editor
+    /// with the first one, which is another control.
+    static func takesLetters(_ words: String) -> Bool { ["text field", "text area", "search field", "combo box"].contains(words) }
 
     /// Parts of a control that a point can land on. The control is what they sit in.
     static let parts: Set<String> = ["AXStaticText", "AXImage"]
@@ -577,6 +597,12 @@ struct Element {
         return try text(kAXValueAttribute)
     }
 
+    /// It answered, and holds nothing or only white space. Asked only of a field that hides nothing.
+    var isEmptyField: Bool {
+        guard isSecret == false, let text = value(kAXValueAttribute) as? String else { return false }
+        return text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     /// Whether it hides what is typed. Nothing when the app did not answer, which the core treats as a yes: a name that could
     /// not be read could have been "Password".
     private var isSecret: Bool? {
@@ -584,11 +610,56 @@ struct Element {
         return kind == "AXSecureTextField" || ((role.contains("Text") || role == "AXComboBox") && node.isSecureInputOn)
     }
 
+    /// Which question the app did not answer, so that nobody knows whether this hides what is typed. Nothing if it did.
+    var whyUnsure: String? {
+        do {
+            guard try !((read(kAXRoleAttribute) as? String) ?? "").isEmpty else { return "no role" }
+            _ = try (readLabel(), read(kAXSubroleAttribute))
+            return nil
+        } catch { return (error as? NoAnswer)?.why ?? "\(type(of: error))" }
+    }
+
     var place: Place {
         guard let owner = node.owner else { return Place(found: false, secure: nil) }
-        let known = asked(Self.nameAttributes)
+        let known = asked(Self.nameAttributes), secret = known.isSecret
+        if secret == nil {
+            // Such a control is refused as if it were a password field. This says why, and nothing of what it shows.
+            let (why, role, app) = (known.whyUnsure ?? "answered later", known.role, owner.bundle ?? "")
+            log.notice("not known whether it hides text: \(why, privacy: .public), \(role, privacy: .public) of \(app, privacy: .public)")
+        }
         return Place(
             found: true, label: known.label, names: known.otherNames, role: Roles.words(role: known.role, subrole: known.subrole),
-            secure: known.isSecret, app: owner.name, bundle: owner.bundle, own: owner.isMaximus)
+            secure: secret, app: owner.name, bundle: owner.bundle, own: owner.isMaximus)
+    }
+}
+
+
+extension Element {
+    var observedState: String? {
+        guard ["AXCheckBox", "AXRadioButton", "AXSwitch"].contains(role),
+            let number = value(kAXValueAttribute) as? NSNumber else { return nil }
+        return [0.0: "off", 1.0: "on", 2.0: "mixed"][number.doubleValue]
+    }
+
+    var observedScroll: ScrollReading? {
+        var current: Element? = self
+        for _ in 0..<16 {
+            guard let element = current else { return nil }
+            if element.role == "AXScrollArea", let identity = element.identity {
+                func position(_ name: String) -> Double? {
+                    guard let bar = element.value(name) as? Element,
+                        let number = bar.value(kAXValueAttribute) as? NSNumber else { return nil }
+                    let value = number.doubleValue
+                    return value.isFinite && (0...1).contains(value) ? value : nil
+                }
+                let vertical = position(kAXVerticalScrollBarAttribute)
+                let horizontal = position(kAXHorizontalScrollBarAttribute)
+                guard vertical != nil || horizontal != nil else { return nil }
+                return ScrollReading(identity: identity, vertical: vertical, horizontal: horizontal)
+            }
+            if element.role == "AXWindow" || element.role == "AXApplication" { return nil }
+            current = element.value(kAXParentAttribute) as? Element
+        }
+        return nil
     }
 }

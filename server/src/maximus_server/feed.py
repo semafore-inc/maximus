@@ -7,11 +7,18 @@ somebody still looks. See "The live view" in ``contract/README.md``.
 from __future__ import annotations
 
 import asyncio
+import logging
+import math
+import secrets
 from dataclasses import replace
 
 from . import messages as m
-from .listener import Listener
+from .conversation import Part
+from .detail import Detail
+from .halting import Halter
 from .seeing import Frame
+
+log = logging.getLogger("maximus.feed")
 
 #: The device wants to hear at least this often that its pictures arrive.
 SEEN_AT_MOST_S = 5.0
@@ -30,9 +37,11 @@ AHEAD_S = 1.0
 LATE_S = 0.3
 #: How long the names of the controls wait for their picture, if they were faster.
 EARLY_S = 5.0
+#: How far around the pointer a sharp view reaches, in thousandths, and how often one is asked for.
+LOOK_REACH, LOOK_EVERY_S = 100, 2.0
 
 
-class Feed(Listener):
+class Feed(Halter):
     """The part of a session that looks at the screen."""
 
     #: What the device sends pictures for: ``live``, ``request`` or ``off``. ``None`` if it does not tell.
@@ -46,6 +55,8 @@ class Feed(Listener):
     _off_since: float | None = None
     _ahead: Frame | None = None  #: A picture that overtook the end of that ``off``, perhaps.
     _ahead_timer: asyncio.TimerHandle | None = None
+    _detail_shown: Detail | None = None  #: The sharp view that the model has.
+    _asked_look_at: float = -math.inf  #: When a sharp view was last asked for.
 
     @property
     def _is_live(self) -> bool:
@@ -129,7 +140,10 @@ class Feed(Listener):
             self._displays = {**dict(list(self._displays.items())[-8:]), info.frame: info.display}
 
     def controls(self, names: m.Names) -> None:
-        """The names of the controls in a picture. Nothing starts or ends because of them."""
+        """The names of the controls in a picture. No request starts or ends because of them.
+
+        They may settle whether a step worked, see ``settling.py``.
+        """
         self.adopt_epoch(names.epoch)
         if names.epoch < self.epoch or self._view == m.OFF:
             self.counters["names_refused"] += 1
@@ -138,6 +152,43 @@ class Feed(Listener):
             asyncio.get_running_loop().call_later(
                 EARLY_S, self.frames.give_up_names, names.frame, names.controls
             )
+            return
+        self._maybe_check()
+
+    # ---- a sharp view of a part ----------------------------------------------------------------
+
+    def detail(self, part: m.DetailPart) -> None:
+        """One part of a sharp view of a part of the screen. Nothing starts or ends because of it."""
+        self.adopt_epoch(part.epoch)
+        if part.epoch < self.epoch or self._view == m.OFF:
+            self.counters["details_refused"] += 1
+            return
+        whole = self._details.take(part)
+        if whole is not None:
+            self.counters["details"] += 1
+            log.debug("a sharp view came: %d bytes", len(whole.data))  # never what it shows
+
+    def _sharp_parts(self) -> tuple[Part, ...]:
+        """The sharp view for the next question, if the newest picture still looks like it and it is new."""
+        latest = self.frames.latest
+        found = self._details.shows(latest)
+        if found is None or latest is None or found is self._detail_shown:
+            return ()
+        self._detail_shown = found
+        return found.parts(latest.number)
+
+    def _look_at_pointer(self) -> None:
+        """Asks the device for a sharp view of what the person points at. An older device does not answer."""
+        latest, point, now = self.frames.latest, self._trail.newest, self._now()
+        if latest is None or point is None or point.display != latest.display or self._view == m.OFF:
+            return
+        if now - self._asked_look_at < LOOK_EVERY_S:
+            return
+        self._asked_look_at = now
+        left, top = max(0, point.x - LOOK_REACH), max(0, point.y - LOOK_REACH)
+        wide, high = min(1000, point.x + LOOK_REACH) - left, min(1000, point.y + LOOK_REACH) - top
+        look = m.look_message(self.epoch, secrets.token_urlsafe(6), point.display, left, top, wide, high)
+        self.runtime.publish(m.LOOK, look)
 
     def adopt_epoch(self, epoch: int) -> None:
         """A higher epoch means that Stop was pressed."""
@@ -224,10 +275,12 @@ class Feed(Listener):
         """Every one, also those that the model was shown."""
         self._forget_ahead()
         self.frames.clear()
+        self._details.clear()
         self._delete_shown()
 
     def _delete_shown(self) -> None:
         """Those that the model was shown. It keeps the words, and sees the newest picture again if asked."""
+        self._detail_shown = None
         self.conversation = self.conversation.without_pictures()
         self._briefing.restart(None)
 

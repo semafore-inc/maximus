@@ -1,5 +1,6 @@
 import Foundation
 import MaximusKit
+import MaximusLink
 import Observation
 
 /// What to tell the person about a permission.
@@ -15,9 +16,10 @@ enum Advice: Equatable {
 }
 
 enum ServerChoice: String, CaseIterable, Identifiable {
-    case later, mac, mine, semafore
-    /// Only for those who have chosen it in Settings, where its key belongs. Setup keeps it.
-    case ownApp
+    /// Only in a copy that has an address to sign in at.
+    case semafore
+    case mac, mine
+    case later
     var id: String { rawValue }
 }
 
@@ -30,13 +32,17 @@ enum ServerChoice: String, CaseIterable, Identifiable {
     var address = ""
     /// Handed on when the person goes on, and forgotten here.
     var token = ""
+    /// The model for the server in this app, and its key.
+    var draft: ModelDraft
     private(set) var serverProblem: String?
     /// Whether Maximus should see the screen all the time. Counts once the person went on from its page.
     var looksAlways = false
     /// What Settings said when the page last took it over. If it changes, the person chose there in the meantime.
     @ObservationIgnored private var shownView: [Bool]?
-    /// Only the page about the view is open, for somebody who finished setup before there was one.
+    /// Only the question about the view is open, for somebody who finished setup without an answer to it.
     private(set) var isQuestion = false
+    /// The step that is only drawn, at the page about clicking. It needs a press.
+    private(set) var hasShownClick = false
     /// Nothing if this copy cannot update itself.
     private(set) var looksForUpdates: Bool?
     let mustMove: Bool
@@ -59,8 +65,9 @@ enum ServerChoice: String, CaseIterable, Identifiable {
         mustMove = place == .download
         let progress = store.load()
         self.progress = progress
-        step = progress.step ?? .welcome
+        step = progress.step ?? .connect
         looksForUpdates = host.looksForUpdates
+        draft = ModelDraft(host.settings.model)
         readServer()
         readView()
         listApps(hidesPasswordManagers: !host.settings.finishedSetup)
@@ -72,8 +79,10 @@ enum ServerChoice: String, CaseIterable, Identifiable {
     func go(to next: SetupStep) {
         isQuestion = false
         step = next
-        if next == .hiddenApps { listApps(hidesPasswordManagers: true) }
-        if next == .data { looksForUpdates = host.looksForUpdates }
+        hasShownClick = false
+        // The page names what is hidden. After setup, nothing more is hidden behind the person's back.
+        if next == .screen { listApps(hidesPasswordManagers: !host.settings.finishedSetup) }
+        if next == .connect { looksForUpdates = host.looksForUpdates }
         remember { $0.step = next }
         look()
     }
@@ -82,13 +91,15 @@ enum ServerChoice: String, CaseIterable, Identifiable {
 
     /// Always possible, except with an address that cannot be used. No permission is ever needed to go on.
     func goOn() {
-        if step == .server, !saveServer() { return }
-        if step == .view { saveView() }
         if isQuestion {
+            saveView()
             isQuestion = false
-            step = .welcome
+            step = .connect
             return onFinish()
         }
+        if step == .connect, !saveServer() { return }
+        // Going on is an answer only if the choice was on the page.
+        if showsViewChoice { saveView() }
         guard let next = step.moved(by: 1) else { return finish() }
         go(to: next)
     }
@@ -107,18 +118,24 @@ enum ServerChoice: String, CaseIterable, Identifiable {
     private func finish() {
         host.change { $0.finishedSetup = true }
         remember { $0.step = nil }
-        step = .welcome
+        step = .connect
         onFinish()
         host.finished()
     }
 
-    /// Somebody who used Maximus before there was a live view is asked, once.
+    /// When Maximus may look is asked where the screen is allowed, and not before: without the permission there is nothing to choose.
+    var showsViewChoice: Bool { !isQuestion && step == .screen && states[.screen] == .allowed }
+
+    /// The step that is drawn inside the window. Nothing on the Mac is touched.
+    func showClick() { hasShownClick = true }
+
+    /// Somebody who finished setup without an answer about the live view is asked, once.
     var hasQuestion: Bool { host.settings.finishedSetup && !host.settings.askedLiveScreen }
 
     /// Opens only that page. It is not remembered, because setup itself was finished long ago.
     func askAboutView() {
         guard hasQuestion else { return }
-        step = .view
+        step = .screen
         isQuestion = true
     }
 
@@ -231,12 +248,13 @@ enum ServerChoice: String, CaseIterable, Identifiable {
     private func readServer() {
         shownServer = savedServer
         token = ""
+        draft = ModelDraft(host.settings.model)
         serverProblem = nil
         switch shownServer {
-        case .notChosen: choice = .later
+        // The way that most people want. It counts only once they press Continue.
+        case .notChosen: choice = host.local != nil && host.canConnect && !host.settings.finishedSetup ? .mac : .later
         case .thisMac: choice = .mac
         case .semafore: choice = .semafore
-        case .ownApp: choice = .ownApp
         case .server(let saved): (choice, address) = (.mine, saved)
         }
     }
@@ -250,7 +268,6 @@ enum ServerChoice: String, CaseIterable, Identifiable {
         ServerChoice.allCases.filter { choice in
             switch choice {
             case .semafore: host.account != nil
-            case .ownApp: host.settings.destination == .ownApp
             case .later, .mac, .mine: true
             }
         }
@@ -261,13 +278,13 @@ enum ServerChoice: String, CaseIterable, Identifiable {
         case .later: .notChosen
         case .mac: .thisMac
         case .semafore: .semafore
-        case .ownApp: .ownApp
         case .mine: .server(address: address.trimmingCharacters(in: .whitespacesAndNewlines))
         }
     }
 
     /// Whether the page holds something that does not count yet.
-    var hasServerEdits: Bool { chosenServer != shownServer || choice == .mine && !token.isEmpty }
+    var hasServerEdits: Bool { chosenServer != shownServer || choice == .mine && !token.isEmpty || choice == .mac && hasModelEdits }
+    private var hasModelEdits: Bool { host.local != nil && draft != ModelDraft(host.settings.model) }
 
     private func saveServer() -> Bool {
         // After a mistake that was put right, the app has to hear of it too.
@@ -277,11 +294,33 @@ enum ServerChoice: String, CaseIterable, Identifiable {
             serverProblem = "Enter the address of your server, or choose “Decide later”."
             return false
         }
+        if wanted == .thisMac, host.local != nil {
+            serverProblem = host.use(draft)
+            guard serverProblem == nil else { return false }
+            readServer()
+            return true
+        }
         serverProblem = host.useServer(wanted, token: choice == .mine ? token : "")
         guard serverProblem == nil else { return false }
         readServer()
         return true
     }
+
+    // MARK: What is sent
+
+    /// What the server said counts only for the server in use, and not for one that is being chosen on the page.
+    private var passedOn: PassedOn {
+        if choice == .mac, host.local != nil { return .model(draft.choice) }
+        let isInUse = !hasServerEdits && shownServer != .notChosen && host.connection?.isReady == true
+        return isInUse ? host.passedOn : .notSaid
+    }
+
+    var dataWords: DataWords {
+        DataWords(passedOn: passedOn, here: host.heardHere, seesPasswordFields: states[.accessibility] == .allowed)
+    }
+
+    /// Under the choice to look all the time: everyone who gets the pictures, before the first one is sent.
+    var alwaysWords: String { DataWords.always(to: host.settings.destination, passedOn: passedOn) }
 
     // MARK: Updates
 
@@ -306,16 +345,8 @@ enum ServerChoice: String, CaseIterable, Identifiable {
             + others.map { AppChoice(id: $0, name: finder.installed($0)?.name ?? $0, isHidden: true) }
     }
 
-    /// Counts at once, as in Settings.
-    func hide(_ id: String, _ isHidden: Bool) {
-        apps = apps.map { $0.id == id ? AppChoice(id: $0.id, name: $0.name, isHidden: isHidden) : $0 }
-        save([id], isHidden: isHidden)
-    }
-
-    func add(_ app: FoundApp) {
-        if !apps.contains(where: { $0.id == app.id }) { apps += [AppChoice(id: app.id, name: app.name, isHidden: true)] }
-        hide(app.id, true)
-    }
+    /// The list itself is in Settings. The page about the screen says what is hidden already.
+    var hiddenNames: [String] { apps.filter(\.isHidden).map(\.name) }
 
     private func save(_ ids: [String], isHidden: Bool) {
         guard !ids.isEmpty else { return }

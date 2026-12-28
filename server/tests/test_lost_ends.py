@@ -124,7 +124,7 @@ def test_the_next_words_let_the_work_go_on(cut):
 
 def test_the_rest_of_the_sentence_lets_the_work_go_on():
     async def scene(s):
-        await s.say("open the settings and", final=False, gap=0.05)
+        await s.say("open the", final=False, gap=0.05)
         await break_off(s)
         await asyncio.sleep(1)
         assert s.labels == []
@@ -438,7 +438,7 @@ def test_only_one_place_sends_steps_and_task_messages():
     senders = {
         path.name
         for path in source.rglob("*.py")
-        if "testing" not in path.parts
+        if not {"testing", "thin"} & set(path.parts)  # the thin loop has a rule of its own
         and re.search(r"publish\(\s*(?:m\.)?(?:TASK|ACTION)\b", path.read_text())
     }
     assert senders == {"way_out.py"}

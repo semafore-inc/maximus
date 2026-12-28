@@ -3,6 +3,7 @@ import MaximusKit
 import Testing
 import os
 
+@testable import MaximusChild
 @testable import MaximusHearing
 
 /// With a made-up program that speaks the protocol of the real one. No microphone and no model.
@@ -45,13 +46,27 @@ import os
         let whole = await final(hearing)
         #expect(whole.text == "Yes but. 16383" && !whole.isCut)
         let begins: [Double] = whole.words.prefix(2).map { word in (word.begin * 100).rounded() / 100 }
-        #expect(begins == [0.05, 0.55])
+        // The sound begins with the sentence and never pauses: the first word began there, the second where the first ended.
+        #expect(begins == [0, 0.3])
         // The next sentence knows nothing of this one, and a sentence without sound is empty.
         hearing.start()
         hearing.hear(sound(0.1, -2))
         #expect(await final(hearing).text == ". -32767")
         hearing.start()
         #expect(await final(hearing) == HeardWords(""))
+    }
+
+    /// The program asks every 30 seconds whether anybody is there. That is no end of a long sentence.
+    @Test func aPingDoesNotCutTheSentence() async {
+        let hearing = hearing("pings")
+        defer { hearing.close() }
+        #expect(await until { hearing.isReady })
+        hearing.start()
+        try? await Task.sleep(for: .milliseconds(300))
+        hearing.hear(sound(1))
+        #expect(await until { words.last == "yes but" })
+        let whole = await final(hearing)
+        #expect(whole.text == "Yes but. 16383" && !whole.isCut)
     }
 
     @Test func aStoppedSentenceSaysNothingMore() async {
@@ -321,6 +336,7 @@ import os
         let file = try Data(contentsOf: URL(filePath: #require(ProcessInfo.processInfo.environment["MAXIMUS_HEAR"])))
         let samples = file.dropFirst(44).withUnsafeBytes { bytes in (0..<bytes.count / 2).map { Float(bytes.loadUnaligned(fromByteOffset: $0 * 2, as: Int16.self)) / 32_768 } }
         let hearing = LocalHearing()
+        hearing.note = { print($0) }
         defer { hearing.close() }
         let began = ContinuousClock.now
         hearing.open()

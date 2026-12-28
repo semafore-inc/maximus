@@ -21,7 +21,8 @@ from bench.points import TARGETS
 from bench.run import run_all
 from bench.servers import ServerError
 from bench.stand_in import Actor, Ear, Knowledge, Manners, Server, from_openai, serve
-from maximus_server.conversation import Conversation
+from bench.world import draw
+from maximus_server.conversation import Conversation, Picture
 from maximus_server.models import End, ModelError, as_openai
 from maximus_server.models.held import IN_PIXELS, IN_THOUSANDTHS
 from maximus_server.models.vllm import VllmModel, _Refused
@@ -88,6 +89,21 @@ def test_the_good_one_gets_every_case_right_over_http(known, part):
     found = asyncio.run(run())
     assert {r.case: r.why for r in found if not r.success} == {}
     assert len(found) >= 14
+
+
+def test_the_good_one_knows_from_words_what_it_did_when_older_pictures_are_gone(known):
+    case, path = next(
+        (case, known.paths[id(case)])
+        for found in known.cases.values()
+        for case, _ in found
+        if case.name == "open_back_pick"
+    )
+    assert path[0][0] == path[2][0], "the list looks the same before and after"
+    shown = Picture(5, "image/png", draw(case.app, case.start))
+    new = Conversation().add("user", "picture 5:", shown)
+    later = Conversation().add("user", "a1 done").add("user", "a2 done", "picture 5:", shown)
+    frames = Actor(known, Manners())._frames
+    assert (frames(case, new)[5], frames(case, later)[5]) == (path[0][1], path[2][1])
 
 
 def test_the_good_one_checks_every_pair_rightly(known):

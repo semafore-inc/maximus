@@ -68,6 +68,7 @@ def test_a_step_that_ran_while_the_model_writes_stops_that_answer():
     async def scene(s):
         s.obey = s.drops = False
         await s.say("make it a pie chart")
+        await asyncio.sleep(0.5)  # the step is out for so long that the model is asked without its result
         await s.say("no make it a bar chart", utterance="u2", gap=0.35)
         s.finish(s.actions[0]["id"], picture=False)
         await asyncio.sleep(0.5)

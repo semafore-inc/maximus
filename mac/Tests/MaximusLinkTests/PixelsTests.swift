@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import ImageIO
+import MaximusKit
 import Testing
 
 @testable import MaximusLink
@@ -244,5 +245,83 @@ struct EncodedAreasTests {
         guard case .whole = JPEGEncoder.make(canvas.image, order(first.basis))?.content else {
             return #expect(Bool(false), "the sizes differ")
         }
+    }
+}
+
+/// When too much changed for areas, the part that matters goes first.
+struct FocusTests {
+    private func order(_ basis: PictureBasis?, focus: [ScreenPart]) -> PictureOrder {
+        var order = PictureOrder(maxBytes: 1 << 20)
+        (order.isFollowed, order.basis, order.focus) = (true, basis, focus)
+        return order
+    }
+
+    /// A screen full of text that changes everywhere at once.
+    private func changedEverywhere() throws -> (canvas: Canvas, first: EncodedPicture) {
+        let canvas = Canvas(1280, 800)
+        canvas.write(lines: 0..<50, seed: 1)
+        let first = try #require(JPEGEncoder.make(canvas.image, order(nil, focus: [])))
+        canvas.write(lines: 0..<50, seed: 2)
+        return (canvas, first)
+    }
+
+    @Test func withoutAPartThatMattersEverythingGoesAsAFullPicture() throws {
+        let (canvas, first) = try changedEverywhere()
+        let second = try #require(JPEGEncoder.make(canvas.image, order(first.basis, focus: [])))
+        guard case .whole = second.content else { return #expect(Bool(false), "\(second.content)") }
+        #expect(!second.isPartial)
+    }
+
+    @Test func thePartThatMattersGoesFirstAndTheRestWithTheNextPicture() throws {
+        let (canvas, first) = try changedEverywhere()
+        guard case .whole(let whole, _) = first.content else { return #expect(Bool(false), "a full one goes first") }
+        let focus = ScreenPart(x: 250, y: 250, width: 250, height: 250)
+        let second = try #require(JPEGEncoder.make(canvas.image, order(first.basis, focus: [focus])))
+        guard case .areas(let areas) = second.content else { return #expect(Bool(false), "\(second.content)") }
+        #expect(second.isPartial && !areas.isEmpty)
+        #expect(areas.reduce(0) { $0 + $1.data.count } * 4 < whole.count)
+        // 320...640 and 200...400 in pixels, and the squares that the encoder works in.
+        #expect(areas.allSatisfy { $0.x >= 320 && $0.x + $0.width <= 640 && $0.y >= 192 && $0.y + $0.height <= 416 })
+        // What was left out is still found.
+        let third = try #require(JPEGEncoder.make(canvas.image, order(second.basis, focus: [focus])))
+        guard case .whole = third.content else { return #expect(Bool(false), "the rest is most of the screen: \(third.content)") }
+        #expect(!third.isPartial)
+        guard case .areas([]) = JPEGEncoder.make(canvas.image, order(third.basis, focus: [focus]))?.content else {
+            return #expect(Bool(false), "now the server has it all")
+        }
+    }
+
+    @Test func aPartWhereNothingChangedSendsNothingFirst() throws {
+        let canvas = Canvas(1280, 800)
+        canvas.write(lines: 0..<50, seed: 1)
+        let first = try #require(JPEGEncoder.make(canvas.image, order(nil, focus: [])))
+        canvas.write(lines: 12..<52, seed: 2)
+        let above = ScreenPart(x: 0, y: 0, width: 1000, height: 200)
+        let second = try #require(JPEGEncoder.make(canvas.image, order(first.basis, focus: [above])))
+        guard case .whole = second.content else { return #expect(Bool(false), "\(second.content)") }
+    }
+
+    @Test func aPartThatIsNearlyTheWholeScreenIsNoShortcut() throws {
+        let (canvas, first) = try changedEverywhere()
+        let second = try #require(JPEGEncoder.make(canvas.image, order(first.basis, focus: [ScreenPart(x: 0, y: 0, width: 1000, height: 900)])))
+        guard case .whole = second.content else { return #expect(Bool(false), "\(second.content)") }
+    }
+
+    @Test(arguments: [
+        ScreenPart(x: -500, y: -500, width: 100, height: 100), ScreenPart(x: 990, y: 990, width: 5000, height: 5000),
+        ScreenPart(x: .nan, y: 0, width: 10, height: 10), ScreenPart(x: 0, y: 0, width: .infinity, height: 10), ScreenPart(x: 5, y: 5, width: 0, height: -3),
+    ]) func aStrangePartIsNoProblem(_ part: ScreenPart) throws {
+        let (canvas, first) = try changedEverywhere()
+        #expect(JPEGEncoder.make(canvas.image, order(first.basis, focus: [part])) != nil)
+    }
+
+    @Test func patchedPixelsAreTheNewOnesOnlyInTheAreas() {
+        let (old, new) = (Canvas(64, 64), Canvas(64, 64))
+        new.fill(PixelArea(x: 0, y: 0, width: 64, height: 64), 0.1)
+        let area = PixelArea(x: 32, y: 0, width: 32, height: 32)
+        let patched = old.pixels.patched(with: new.pixels, in: [area])
+        #expect(patched?.changes(since: new.pixels).map { Set($0) } != [])
+        #expect(patched?.allChanges(since: old.pixels) == [area])
+        #expect(old.pixels.patched(with: Canvas(32, 32).pixels, in: [area]) == nil)
     }
 }

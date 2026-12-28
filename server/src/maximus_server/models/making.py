@@ -53,6 +53,14 @@ class HostedInPixels(InPixels):
         """See :class:`~maximus_server.models.PerSession`."""
         return HostedInPixels(self.hosted.for_checks())
 
+    def for_reviews(self, thinking: str) -> HostedModel:
+        """See :class:`~maximus_server.models.ForReviews`. A review has no places, so nothing is converted."""
+        return self.hosted.for_reviews(thinking)
+
+    def for_thinking(self, thinking: str) -> HostedInPixels:
+        """See :class:`~maximus_server.models.ForThinking`. A step has places, so they are converted."""
+        return HostedInPixels(self.hosted.for_thinking(thinking))
+
     async def check(self) -> None:
         """See :meth:`~maximus_server.models.hosted.Service.check`."""
         await self.hosted.check()

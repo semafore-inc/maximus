@@ -204,7 +204,7 @@ def test_new_words_have_to_be_weighed_again():
         await s.say("hmm the other window I guess", utterance="u2")
 
     first = [step("Close") + '\nask "This one?"', step("Close") + '\nask "This one?"']
-    s = play(scene, first, then=step("Close") + '\nask "So?"', seconds=20)
+    s = play(scene, first, then="mode do\n" + step("Close") + '\nask "So?"', seconds=20)
     held = s.session.counters["held_doubtful"]
     assert held == 2
 

@@ -22,6 +22,13 @@ import Foundation
         self.reply = reply
         late.append(reply)
     }
+    /// It gives this at once to somebody who goes on, instead of hearing the sentence again.
+    var first: String?
+    private(set) var hurries = 0
+    func hurry() {
+        hurries += 1
+        if let first { end(first) }
+    }
     func stop() { (stops, reply, isOpen) = (stops + 1, nil, false) }
 
     func end(_ words: String, isCut: Bool = false) { end(HeardWords(words, isCut: isCut)) }
@@ -31,6 +38,10 @@ import Foundation
         last?(words)
     }
     func says(_ words: String) { if isOpen { onWords?(HeardWords(words)) } }
+    /// With the second of the sentence's sound at which each word began.
+    func says(_ words: [(String, Double)]) {
+        if isOpen { onWords?(HeardWords(words.map(\.0).joined(separator: " "), words: words.map { HeardWords.Word($0.0, begin: $0.1) })) }
+    }
 }
 
 /// What this Mac plays. A test says so.

@@ -7,21 +7,41 @@ log says which they were. Only times and words from this file are written, and n
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncGenerator
+from collections import Counter
+from collections.abc import AsyncGenerator, Iterable
 from contextlib import aclosing
 from dataclasses import dataclass
 
+from . import text_log
 from .models import End
 from .runtime import Publish
 from .speed import Timed
 from .state import Turn
 
+HOLDS = (
+    "looked_first_",
+    "held_",
+    "blocked_",
+    "late",
+    "ignored_",
+)  #: Counters that mean a step did not go out.
 log = logging.getLogger("maximus.answers")
 
 #: Last lines that say by themselves what kind of answer it was.
 ENDS = frozenset({"wait", "done", "ask", "fail"})
 #: Of these, a look at the screen has many while the server only watches it. They are not told.
 QUIET = frozenset({"wait", "nothing", "broken off"})
+#: Answers that led to something: a step, an end, a question or words for the person, or words put aside.
+USED = frozenset(
+    {"step", "done", "ask", "fail", "change", "shown", "note", "not for us", "ignored too early"}
+)
+
+
+def used_of(kinds: Iterable[str]) -> tuple[int, str]:
+    """How many of these answers were used, and what the others were, by their kind."""
+    rest = Counter(kind for kind in kinds if kind not in USED)
+    used = sum(1 for kind in kinds if kind in USED)
+    return used, ", ".join(f"{count} {kind}" for kind, count in sorted(rest.items())) or "none"
 
 
 @dataclass(frozen=True)
@@ -62,6 +82,7 @@ class Told(Timed):
     _question_was: _Asked | None = None
     _set_off = ""
     _went_on = False  # the words that the model wanted to ignore had gone on meanwhile
+    _kinds: tuple[str, ...] = ()  #: Of the answers of this request, without looks at the screen.
 
     async def _ask(self, turn: int, publish: Publish) -> None:
         task = self.task
@@ -69,10 +90,17 @@ class Told(Timed):
             self._set_off = "new words"
         else:
             self._set_off = "a new picture" if self.frames.seen > self._asked_with else "nothing new"
+        if task is not None:
+            text_log.heard(" ".join(map(self._transcript.text, task.utterances)))
         await super()._ask(turn, publish)
+
+    def _read(self, raw: str, turn: Turn, publish: Publish) -> None:
+        text_log.wrote(raw)
+        super()._read(raw, turn, publish)
 
     async def _pieces(self) -> AsyncGenerator[str | End, None]:
         self._went_on = False
+        self._counted_before = Counter(self.counters)
         if self.task is not None:
             person, look = "spoke" if self._speaking else "was quiet", self._look is not None
             self._question_was = _Asked(self._now(), self._set_off, self._what_shows(), person, look)
@@ -110,7 +138,29 @@ class Told(Timed):
             kind = "ignored too early"
         if asked.look and kind in QUIET:
             return
+        if not asked.look:
+            self._kinds = (*self._kinds, kind)
+        shapes, self._dropped_shapes = self._dropped_shapes, ()
+        faults = ", dropped: " + ", ".join(dict.fromkeys(turn.faults)) if turn.faults else ""
+        faults += " [" + "; ".join(dict.fromkeys(shapes)) + "]" if shapes else ""
+        faults += self._why_unsent()
         log.info(
-            "an answer (%s) after %.0f ms, %s, %s, the person %s",
-            kind, (self._now() - asked.at) * 1000, asked.why, asked.screen, asked.person,
+            "an answer (%s) after %.0f ms, %s, %s, the person %s%s",
+            kind, (self._now() - asked.at) * 1000, asked.why, asked.screen, asked.person, faults,
         )  # fmt: skip
+
+    _counted_before: Counter[str] = Counter()  # noqa: RUF012  it is replaced, never changed
+
+    def _why_unsent(self) -> str:
+        """The names of the counters of steps that were kept back during this answer. No word of them."""
+        before, now = self._counted_before, self.counters
+        grew = sorted(n for n in now if n.startswith(HOLDS) and now[n] > before[n] and n not in ("blocked",))
+        return ", kept back: " + ", ".join(grew) if grew else ""
+
+    def _tell_times(self, how: str) -> None:
+        """With the times of a request: how many questions it took, and how many of the answers were used."""
+        kinds, self._kinds = self._kinds, ()
+        if self._timed is not None and kinds:
+            used, rest = used_of(kinds)
+            log.info("a request (%s) asked %d questions, %d used; not used: %s", how, len(kinds), used, rest)
+        super()._tell_times(how)

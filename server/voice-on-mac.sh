@@ -7,6 +7,11 @@
 # The first time, it downloads the speech model Nemotron from Hugging Face (700 MB) and the program that runs it from GitHub
 # (7 MB), both by NVIDIA, into ~/.local/share/maximus/voice, or MAXIMUS_VOICE_FOLDER.
 #
+# Each sentence is heard a second time, as a whole, when it has ended. MAXIMUS_VOICE says by which model:
+#   nemotron-twice          by Nemotron, which needs no other file. This is so until nano is there
+#   nano, qwen, parakeet    by a better one, after voice-on-mac/get.sh NAME has got it. Without a name, that lists them
+#   nemotron                by none, as before
+#
 # Live words need a newer semafore than the released 0.1.1. Until that is out, name the file of one that you have built:
 # MAXIMUS_SEMAFORE=/path/to/semafore-0.2.0-...whl
 #
@@ -17,6 +22,8 @@ build=$here/.build/voice
 python=$build/venv/bin/python
 folder=${MAXIMUS_VOICE_FOLDER:-$HOME/.local/share/maximus/voice}
 . "$here/voice-on-mac/files.sh"
+. "$here/voice-on-mac/more-files.sh"
+. "$here/voice-on-mac/choose.sh"
 
 without() {
     echo "No voice: $1. You can type." >&2
@@ -85,6 +92,7 @@ if packages < /dev/null; then
     if voice < /dev/null; then
         unset MAXIMUS_SPEECH_URL MAXIMUS_SPEECH_MODEL MAXIMUS_SPEECH_KEY MAXIMUS_SPEECH_FILE
         export MAXIMUS_SPEECH_PROGRAM="$here/voice-on-mac/nemotron.sh" MAXIMUS_SPEECH_PROVIDER=nemo
+        second
     fi
 fi
 

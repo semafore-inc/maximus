@@ -7,18 +7,27 @@ with the next part, so only ``committed`` says that this was all.
 from __future__ import annotations
 
 import math
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import AsyncGenerator, AsyncIterable, Iterator, Mapping, Sequence
+from contextlib import aclosing
 from difflib import SequenceMatcher
+from itertools import groupby
 from typing import Any
 
 from websockets.asyncio.client import ClientConnection
 
+from . import Spoken
 from .beside import Beside
+from .loudness import Loudness
 from .wire import SAMPLE_RATE, Realtime, Writing, tell, text_of, too_soon
 
 #: How far a word began before the place in the sound that comes with it. NeMo-Speech.cpp writes a word down
 #: as it ends. Measured with Nemotron at 160 ms and made-up voices, for words after a pause: median 0.51 s.
+#: Only for a word of which the sound itself says nothing.
 BEHIND_S = 0.45
+#: How long after its end a word is written down: the same measurement, less the length of a short word.
+LATE_S = 0.2
+LONGEST_S = 1.5  #: No word is longer than this,
+SHORTEST_S = 0.06  #: and none is shorter.
 
 
 class _Written(Writing):
@@ -57,6 +66,40 @@ class _Written(Writing):
         self.words = tuple(
             (word, max(0.0, at - BEHIND_S), at) for word, at in zip(words, self._places, strict=True)
         )
+
+
+def _begins(ends: Sequence[float], sound: Loudness) -> Iterator[float]:
+    """When each word began, from where it was written down, and the one before it.
+
+    The program tells no time of a word, only how much sound it has used for a piece of the text. Words of one
+    piece share the time from where the first of them began.
+    """
+    before: float | None = None
+    for place, same in groupby(ends):
+        count, begin = len(list(same)), _began(before, place, sound)
+        length = max(0.0, place - LATE_S - begin) / count
+        yield from (begin + n * length for n in range(count))
+        before = place
+
+
+def _began(before: float | None, place: float, sound: Loudness) -> float:
+    """When the first word began that was written down at ``place``. ``before``: the place of the last one."""
+    earliest = max(0.0, place - LONGEST_S, before - LATE_S if before is not None else 0.0)
+    onset = sound.onset(earliest, place - SHORTEST_S)
+    if onset is not None:
+        return onset
+    if before is not None and sound.is_loud(earliest):
+        return earliest  # without a pause, a word begins where the one before it ended
+    return max(earliest, place - BEHIND_S)
+
+
+def _placed(said: str | Spoken, sound: Loudness) -> str | Spoken:
+    """The same text, with each word where its sound began."""
+    if isinstance(said, str):
+        return said
+    begins = _begins([end for _, _, end in said.words], sound)
+    words = tuple((word, begin, end) for (word, _, end), begin in zip(said.words, begins, strict=True))
+    return Spoken(said.text, words)
 
 
 def _places(
@@ -105,6 +148,12 @@ class NemoRecogniser(Realtime):
 
     def _writing(self) -> Writing:
         return _Written()
+
+    async def _hear(self, sound: AsyncIterable[bytes]) -> AsyncGenerator[str | Spoken, None]:
+        loudness = Loudness()
+        async with aclosing(super()._hear(loudness.listen(sound))) as texts:
+            async for said in texts:
+                yield _placed(said, loudness)
 
     async def _begin(self, connection: ClientConnection) -> None:
         # Nobody tells Maximus the language, so the model has to find out.

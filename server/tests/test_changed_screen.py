@@ -114,8 +114,9 @@ def test_a_field_with_a_name_needs_none():
 def test_a_step_that_waited_for_the_end_of_the_sentence():
     async def scene(s):
         await s.say("make the list tidy", final=False, gap=1)
-        s.show(b"a chat with Ana")
         assert s.session._gate.queue
+        s.show(b"a chat with Ana")
+        assert not s.session._gate.queue  # nobody waits for the end of the sentence with that look
         await s.say("make the list tidy")
 
     s = play(scene, ["key enter\n"], then='ask "To Ana?"')

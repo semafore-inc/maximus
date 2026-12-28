@@ -6,6 +6,11 @@ person would use.
 
 - [CANDIDATES.md](CANDIDATES.md): which models are compared, and why these.
 - [GPU_RUN.md](GPU_RUN.md): how to measure them on a rented machine.
+- [modeleval/README.md](modeleval/README.md): the same recorded questions for every action and checking model, a
+  small model with a stronger one behind it, and where a model that hears would go. No simulator, no session.
+- [replay/README.md](replay/README.md): what happened in a server log, and made-up tasks with a model that errs like the
+  real ones, for any session class. Free.
+- [realtasks/README.md](realtasks/README.md): five real tasks that a person runs on two servers, and a table of both.
 
 > **No model has been measured yet.** Everything here was tried with made-up models.
 
@@ -95,6 +100,21 @@ was recorded. Each clip is played as fast as it is spoken, alone and with 2, 4 a
 | Lost a word that turns the meaning round | "don't", "no", "other" and so on. "Send it" for "don't send it" is the worst mistake there is. "Don't" counts once |
 | Words heard where nothing was said | In silence, hiss, typing, hum and music |
 
+### Your own voice
+
+Made-up voices are far too easy to hear, so no table here says how well a model hears you. This does:
+
+```bash
+PYTHONPATH=src .build/voice/venv/bin/python -m bench.hearing record    # 20 sentences to read out, with ffmpeg
+PYTHONPATH=src .build/voice/venv/bin/python -m bench.hearing compare   # all installed recognisers, side by side
+```
+
+It prints word errors, wrong names and numbers, lost refusals, and the delay after the end, and each sentence that somebody
+got wrong. The recordings stay in `~/.local/share/maximus/recordings`, which only you can read, and it refuses a folder
+within a repository. A WAV file of your own can go there, with a text file of the same name that has the words. `compare`
+runs the code of the server itself, one model after the other, and takes about as long as you spoke for each of them.
+`made-up` makes the sentences with Kokoro, only to try the tool.
+
 ## What the numbers mean
 
 | Number | Meaning |
@@ -180,6 +200,15 @@ made-up model is always right, so every step that is missing or too many is the 
 `--clock` moves a clock in the corner all the time, `--slow 1.5` shows every effect 1.5 seconds later, and `--no-areas`
 does not say which part of a picture is new. With a clock and slow programs together, two of the tasks get a step too many:
 an effect that shows only after more than 3 seconds counts as none.
+`--loop thin` plays them on the thin loop, whose reviewer is made up here and always right too.
+
+### How much a question holds
+
+`python -m bench.questions` plays a request of 20 steps, one of 103, and one late in a session, and keeps every question
+to the model. The table says how many pictures, KB and tokens each one holds, and how much of it is the same as in the
+question before, from the start. Only that part can be reused by a model server. `--as-before` shows the server before
+December 2026, `--keep` and `--answers` try other numbers. Pictures count as 180 KB each. It asks no real model, so it
+says nothing about time.
 
 ### How long a person waits
 
@@ -187,8 +216,8 @@ an effect that shows only after more than 3 seconds counts as none.
 .venv/bin/python -m bench.moments
 ```
 
-It plays nine made-up requests through the real session, with short and long speech, corrections, one step or many and a
-television that talks after one of them, and stops a tenth one. Speech, programs, the connection and the model take times
+It plays ten made-up requests through the real session, with short and long speech, corrections, one step or many and a
+television that talks after one of them, and stops an eleventh one. Speech, programs, the connection and the model take times
 from a spread, not always the same one. The model is always right about the words and the picture it was given, so every
 detour is the server's. The clock jumps ahead: all of it takes about ten seconds, costs nothing, and gives the same numbers
 every time. It measures:
@@ -209,11 +238,69 @@ most:
 - **Done though taken back**: it ran after they had said the word that takes it back. Such a try does not count as finished.
 - **After “stop”**: steps that ran after the end of the word “stop”.
 
+A try is watched until the work really ends, as [the contract](../../contract/README.md) has it. `ignored` settles only the
+words that it answers, so a television whose words are ignored ends nothing. A question that is asked because of its "stop"
+is the end only if it still stands when nobody speaks any more: the server takes it back by itself, and goes on. Numbers from
+before December 2026 took both for the end, and so counted some of these tries as not finished.
+
 The last two happen because a word reaches the server only some time after it was said. The made-up device can hold a step from
 the first sound of a new voice: `--voice-hold 1` does that for a second. A correction inside one sentence has no new voice, so
 this does not help there.
 
-The last table says how sure each time is. The slow end (p95) cannot be bounded at all with fewer than 72 times, and 200 bound it only
+#### What the server measured itself
+
+Two more tables follow, on the server's own clock. They come from [`waits.py`](../src/maximus_server/waits.py) and
+[`waiting.py`](../src/maximus_server/waiting.py), the same code that writes one line for each request and one for each session
+to the log `maximus.waits` of a real server. So a number from this benchmark and one from a real session mean the same thing.
+They are numbers only: no word and no picture is in them.
+
+| Name | From | To |
+|---|---|---|
+| Last word to first step sent | the server got the last word that changed the text, before that step | it sent the first input step |
+| Last word to first step done | the same | the device said that this step was done |
+| Picture to next step sent | the first picture that shows the step before arrived, or a later word | it sent the next step. Only steps written with such a picture count |
+| Step done to next step sent | the device said that the step before was done, or a later word | the same |
+| Last word to finished | the server got the last word of all | the request ended as done |
+
+The server's clock starts later than the person's and stops sooner: the recogniser needs time for a word before the server has it,
+and the device holds and carries out a step after the server has sent it. So these are shorter than the times above. What they
+add is the second table, which says where each wait went:
+
+| Cause | The request waited for |
+|---|---|
+| picture | a picture that shows the last step |
+| model | the first line of an answer |
+| answer | the rest of an answer that has begun |
+| sentence | the end of the sentence, with a step written already or with nothing else going on |
+| look | a step that was held until the model has seen a newer picture, until the next step is sent |
+| repeat | a step that was written again before the first one showed, until the next step is sent |
+| device | the device, which had a step and had not said how it ended |
+| check | the checker |
+| other | pauses of the server itself |
+
+An answer that comes fast for a picture from before the last step gains nothing here. The wait for the next step starts at the
+picture that shows the last one, a step from an older picture is not counted, and a question that was asked in vain is in the
+time since the step was done.
+
+#### Scorecard
+
+The targets are for a real computer. The values are simulated: medians and 95th percentiles over 270 requests, from the run
+above. "usual" has a hosted model that answers in 0.93 s (median), "fast model" one that answers in 0.17 s.
+
+| Wait | Target | usual, p50 / p95 | fast model, p50 / p95 |
+|---|---|---:|---:|
+| First useful step: last word to first step sent, server's clock | under 500 ms median | 901 / 1980 ms | 233 / 626 ms |
+| The same until the step is done, server's clock | | 1054 / 2221 ms | 417 / 905 ms |
+| The same on the computer's clock ("Word to first step") | | 1750 / 3422 ms | 852 / 2182 ms |
+| Next step that depends on the screen: picture to next step sent, server's clock | under 350 ms median, under 700 ms p95 | 869 / 1937 ms | 191 / 540 ms |
+| The same from the step done, server's clock | | 1007 / 2182 ms | 320 / 694 ms |
+| The same on the computer's clock ("Screen to next step") | | 1369 / 4845 ms | 662 / 3940 ms |
+
+Under the usual conditions no target is met. Between the picture and the next step, a wait is 930 ms on average: 795 ms for
+the model, 69 ms for the end of the sentence and 66 ms for steps written twice. With the fast model the server's side meets
+all three. The computer's clock does not, because the recogniser and the device's own hold are in it.
+
+The table after the counts says how sure each time on the computer's clock is. The slow end (p95) cannot be bounded at all with fewer than 72 times, and 200 bound it only
 roughly. The middle needs far fewer.
 
 To compare two servers, keep the tries of the first one. The second one then meets the same speech and programs:
@@ -227,7 +314,7 @@ The comparison shows the counts as well, because a step that goes out sooner als
 back ("the downloads … sorry, the documents"). How often that happens for real depends on how people pause, and that is made up
 here. Below that it compares try by try: how much sooner the same try went on average, with a 95 % range and the number of
 pairs. The time until the end counts only if both servers finished as asked. The range is about the random draws alone, over
-nine chosen requests. Other requests can give something else.
+ten chosen requests. Other requests can give something else.
 
 **What it cannot say.** The times of the recogniser and of a hosted model were measured, and those of the programs are
 assumed; [`conditions.py`](moments/conditions.py) says which is which. So it compares servers and conditions, and is no

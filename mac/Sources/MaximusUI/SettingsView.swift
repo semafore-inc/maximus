@@ -18,6 +18,7 @@ public struct SettingsView: View {
     public var body: some View {
         Form {
             Section("Where it runs") { DestinationPicker(model: model) }
+            if model.isLocal, let local = model.local { ModelSection(model: model, local: local) }
             Section {
                 Picker("Open and minimise", selection: binding(\.shortcut)) {
                     ForEach(Shortcut.choices) { Text($0.words).tag($0) }
@@ -38,13 +39,10 @@ public struct SettingsView: View {
                 Picker("Action speed", selection: binding(\.actionSpeed)) {
                     ForEach(ActionSpeed.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
                 }
-                Picker("Model speed", selection: binding(\.modelSpeed)) {
-                    ForEach(ModelSpeed.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
-                }
                 Picker("Keep focus on your app", selection: binding(\.keepFocus)) {
                     ForEach(KeepFocus.allCases, id: \.self) { Text($0.rawValue.capitalized).tag($0) }
                 }
-                Text("Model speed and keep focus are only saved for now. The server does not take them yet.")
+                Text("With keep focus on, Maximus asks a button's own app to press it where it can, so your app stays in front. Automatic does that only while you write to Maximus.")
                     .font(.callout).foregroundStyle(.secondary)
             }
             HearingSection(files: model.hearing, here: model.heardHere)
@@ -61,6 +59,7 @@ public struct SettingsView: View {
                 }
                 Text("“All the time” ends while you pause it on the bar, lock the Mac or let it sleep. A screen on which nothing changes sends nothing.")
                     .font(.callout).foregroundStyle(.secondary)
+                PictureNumbersRows(numbers: model.session.pictureNumbers)
                 hiddenApps
                 LabeledContent("Memory") { Button("Forget everything") { model.session.clearMemory() } }
                 LabeledContent("Activity log") {
@@ -74,6 +73,7 @@ public struct SettingsView: View {
                 LabeledContent("Passwords", value: "Always left to you")
             }
             Section("This computer") { thisComputer }
+            Section("About") { AboutSection(about: model.about) }
         }
         .formStyle(.grouped)
         .frame(minWidth: 520, minHeight: 560)
@@ -146,7 +146,7 @@ struct DestinationPicker: View {
     /// Typing an address is not yet a choice.
     @State private var isEntering = false
 
-    private enum Choice: Hashable { case none, semafore, ownApp, server, mac }
+    private enum Choice: Hashable { case none, semafore, server, mac }
 
     private var choice: Binding<Choice> {
         Binding {
@@ -154,7 +154,6 @@ struct DestinationPicker: View {
             return switch model.settings.destination {
             case .notChosen: .none
             case .semafore: model.account == nil ? .none : .semafore
-            case .ownApp: model.ownApp == nil ? .none : .ownApp
             case .server: .server
             case .thisMac: .mac
             }
@@ -163,7 +162,6 @@ struct DestinationPicker: View {
             switch choice {
             case .none: model.choose(.notChosen)
             case .semafore: model.choose(.semafore)
-            case .ownApp: model.choose(.ownApp)
             case .mac: model.choose(.thisMac)
             case .server: break
             }
@@ -174,10 +172,9 @@ struct DestinationPicker: View {
         VStack(alignment: .leading, spacing: 8) {
             Picker("Maximus runs on", selection: choice) {
                 Text("Not chosen").tag(Choice.none)
-                if model.account != nil { Text("Semafore").tag(Choice.semafore) }
-                if model.offersOwnApp { Text("My own app at Semafore").tag(Choice.ownApp) }
-                Text("My server").tag(Choice.server)
                 Text("This Mac").tag(Choice.mac)
+                if model.account != nil { Text("Semafore").tag(Choice.semafore) }
+                Text("My server").tag(Choice.server)
             }
             if choice.wrappedValue == .server { fields }
             Text(explanation).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -189,14 +186,9 @@ struct DestinationPicker: View {
                 Divider()
                 AccountPanel(account: account)
             }
-            if choice.wrappedValue == .ownApp, let app = model.ownApp {
-                Divider()
-                OwnAppPanel(app: app)
-            }
         }
         .onAppear {
             if case .server(let saved) = model.settings.destination { address = saved }
-            model.ownApp?.look()  // whether there is a key decides whether it is offered
         }
     }
 
@@ -232,8 +224,8 @@ struct DestinationPicker: View {
             switch choice.wrappedValue {
             case .none: "Nothing is chosen for you. Whoever runs it receives \(here.everythingSent) while it works."
             case .semafore: "Semafore, the company behind Maximus, runs it for you. \(here.everythingSentFirst) go there while it works. You need to sign in."
-            case .ownApp: "You have deployed the Maximus server to Semafore, for yourself alone. \(here.everythingSentFirst) go to that app while it works. Semafore counts the time of each session."
             case .server: "You run the model. \(here.everythingSentFirst) go to this address. How long they are kept is up to that server."
+            case .mac where model.local != nil: "Everything runs in this app, except for the model. \(here.everythingSentFirst) go to \(model.settings.model.place), where the model runs."
             case .mac: "The server runs here, at \(ServerPlace.thisMac.host). \(here.everythingSentFirst) go no further than that server."
             }
         guard choice.wrappedValue != .none else { return what }

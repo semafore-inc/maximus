@@ -94,13 +94,31 @@ import MaximusKit
         give()
     }
     public func stop() { isOn = false }
+    /// The sharp views that were asked for.
+    public private(set) var detailAsks: [(part: ScreenPart, display: Int)] = []
+    /// When true, a sharp view only comes when the test says so.
+    public var holdsDetails = false
+    private var heldDetails: [() -> Void] = []
+    public func detail(of part: ScreenPart, display: Int, reply: @escaping @MainActor (CGImage?) -> Void) {
+        detailAsks.append((part, display))
+        let give = { reply(Self.picture(shade: 0.2, size: 16)) }
+        if holdsDetails { heldDetails.append(give) } else { give() }
+    }
+    public func finishDetails() {
+        let all = heldDetails
+        heldDetails = []
+        all.forEach { $0() }
+    }
+    /// The displays that steps named, in their order.
+    public private(set) var turnedTo: [Int] = []
+    public func show(display: Int) { turnedTo.append(display) }
 
     /// Also lets a test send a picture that was already on its way when capture stopped.
     /// - Parameter ms: when it was taken, on the device's clock.
-    public func give(takenAt ms: UInt64? = nil) {
+    public func give(takenAt ms: UInt64? = nil, display: Int = 1) {
         number += 1
         guard let image = Self.picture(shade: Double(number % 10) / 10) else { return }
-        onFrame?(CapturedFrame(number: number, display: 1, image: image, changed: [], isFull: true, takenAt: ms))
+        onFrame?(CapturedFrame(number: number, display: display, image: image, changed: [], isFull: true, takenAt: ms))
     }
 
     public static func picture(shade: Double, size: Int = 8) -> CGImage? {

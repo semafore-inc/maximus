@@ -56,3 +56,55 @@ struct WrittenTests {
         #expect(written([("delta", "make this ", 0.5), ("delta", "make this blue", 1)]).text == "make this blue")
     }
 }
+
+/// A word began where its sound did, not a fixed time before it was written down.
+struct WordTimeTests {
+    /// - Parameter loud: from which second to which somebody speaks.
+    private func sound(_ loud: [ClosedRange<Double>], seconds: Double) -> [Float] {
+        (0..<Int(seconds * 16_000)).map { n in
+            let isLoud = loud.contains { $0.contains(Double(n) / 16_000) }
+            return (n.isMultiple(of: 2) ? 1 : -1) * (isLoud ? 0.2 : 0.001)
+        }
+    }
+
+    private func begins(_ loud: [ClosedRange<Double>], _ events: [(String, Double)]) -> [Double] {
+        var written = Written()
+        written.hear(sound(loud, seconds: 4))
+        for (text, at) in events {
+            _ = written.take(["type": "conversation.item.input_audio_transcription.delta", "delta": text, "audio_processed": at])
+        }
+        return written.heard.words.map { ($0.begin * 100).rounded() / 100 }
+    }
+
+    /// "Move this", a pause, "here". The recogniser is slower with the second word than with the first.
+    @Test func aWordAfterAPauseBeginsWhereItsSoundDoes() {
+        #expect(begins([0.5...0.8, 2.0...2.3], [("this", 1.2), (" here", 2.9)]) == [0.5, 2.0])
+    }
+
+    @Test func withoutAPauseAWordBeginsWhereTheOneBeforeEnded() {
+        #expect(begins([0.5...1.7], [("make", 1.0), (" this", 1.3), (" blue", 1.6)]) == [0.5, 0.8, 1.1])
+    }
+
+    @Test func wordsThatAreWrittenDownTogetherShareTheTime() {
+        #expect(begins([0.5...1.3], [("make this", 1.5)]) == [0.5, 0.9])
+        #expect(begins([0.5...0.8, 2.0...2.6], [("move", 1.0), (" over here", 2.8)]) == [0.5, 2.0, 2.3])
+    }
+
+    /// The sound came in pieces of any length, as from a microphone.
+    @Test func thePiecesOfTheSoundCanHaveAnyLength() {
+        var written = Written()
+        let all = sound([1.0...1.4], seconds: 2)
+        for start in stride(from: 0, to: all.count, by: 517) { written.hear(Array(all[start..<min(start + 517, all.count)])) }
+        _ = written.take(["type": "conversation.item.input_audio_transcription.delta", "delta": "here", "audio_processed": 1.9])
+        #expect(written.heard.words.map(\.begin) == [1.0])
+    }
+
+    /// Somebody speaks too softly for the sound to say anything. Then the old estimate stands.
+    @Test func whereTheSoundSaysNothingTheWordIsPlacedAsBefore() {
+        #expect(begins([], [("here", 2.0)]) == [1.55])
+    }
+
+    @Test func aClickInsideAPauseIsNoWord() {
+        #expect(begins([0.5...0.8, 1.5...1.51, 2.0...2.3], [("this", 1.0), (" here", 2.6)]) == [0.5, 2.0])
+    }
+}

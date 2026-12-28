@@ -263,6 +263,21 @@ import Testing
         #expect(!isOn && store.load().isLive, "the choice is kept for the next server")
     }
 
+    /// One press on the bar itself, without opening anything.
+    @Test func theBarOffersPauseWhilePicturesLeaveAndContinueAfterIt() {
+        let (model, _, _) = Snapshots.pretendServer(isLive: true)
+        #expect(model.session.screenSwitch == .pause)
+        model.pauseScreen(true)
+        #expect(model.session.screenSwitch == .goOn && model.session.isPaused)
+        model.pauseScreen(false)
+        #expect(model.session.screenSwitch == .pause)
+        #expect(ScreenSwitch.pause.label != ScreenSwitch.goOn.label && ScreenSwitch.pause.words == "Pause")
+    }
+
+    @Test func withoutPicturesThereIsNothingToPause() {
+        #expect(Snapshots.pretendServer().model.session.screenSwitch == nil)
+    }
+
     /// Whoever pauses wants nothing from the server, so a start that costs somebody money must not go on for it.
     @Test(arguments: [ServerWait.starting(minutes: 12), .full, .cannotStart]) func aPauseEndsTheWaitForAServer(_ wait: ServerWait) {
         let (model, link, _) = Snapshots.pretendServer(isLive: true)

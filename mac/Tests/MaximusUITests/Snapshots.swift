@@ -1,6 +1,7 @@
 import AppKit
 import MaximusDemo
 import MaximusKit
+import MaximusLink
 import MaximusRustCore
 import MaximusSignIn
 import SwiftUI
@@ -70,6 +71,8 @@ import SwiftUI
             ("middle", question("Type “tmp/” into “shell” in Terminal, together with “$ rm -rf build”?", [Detail("Not certain", "The whole command. Look at the window first")], chat), false),
             ("pay", question("Click “Place your order” in Safari?", [Detail("Total", "$12.99"), Detail("Window", "Garden shop")], chat), false),
             ("not-read", question("Send in Mail?", [Detail("Not read", "A part of this window. Look at it first"), Detail("Not certain", "Whom it goes to. Look at the window first")], [cut]), false),
+            // More warnings than lines, which the core puts into one.
+            ("uncertain", question("Type “Hi Priya, ⏎ Here is the spring bookin … une. ⏎ Best, ⏎ Marta” (139 characters) into “Message” in Mail?", [Detail("Careful", "Not read: What this would affect. Look at the window first. Not certain: Whether this sends it, and to whom. Look at the window first. Not certain: What is typed there already. Look at the window first. May send: Each of its 4 lines by itself"), Detail("With it", "garden.pdf")], chat), false),
         ].map { name, asked, isOpen in
             ("approval-\(name)", draw(ApprovalCard(approval: asked, showsDetails: isOpen) { _ in }.frame(width: 420).background(Look.card), nil, dark))
         } + [("approval-spoken", draw(ApprovalCard(approval: question("Send “Hi” to Mom in WhatsApp?", [], chat), hearsYes: true) { _ in }.frame(width: 340).background(Look.card), nil, dark))]
@@ -120,10 +123,31 @@ import SwiftUI
             model.pauseScreen(isPaused)
             return ("bar-\(name)", bar(model, dark))
         }
-        let firstTry = [("bar-not-finished", TextSize.standard), ("bar-not-finished-larger-text", .larger)].map { name, size in
+        let longWords = "I opened the page about the garden party and read the date. Then I opened the calendar, but could not find Saturday in it, so nothing was put in."
+        let tries: [(String, TextSize, String?, Bool)] = [
+            ("bar-not-finished", .standard, "I opened the page, but couldn't find Saturday in your calendar", true),
+            ("bar-not-finished-larger-text", .larger, "I opened the page, but couldn't find Saturday in your calendar", true),
+            ("bar-not-finished-long", .standard, longWords, true), ("bar-not-finished-without-a-word", .standard, nil, true),
+            ("bar-not-finished-paused", .standard, longWords, false),
+        ]
+        let firstTry = tries.map { name, size, said, canSend in
             let (model, link, _) = Self.pretendServer(size: size)
             model.session.submit("Open the page about the garden party and put it into my calendar for Saturday at three")
-            Self.fail(link)
+            Self.fail(link, saying: said)
+            if !canSend { model.pauseScreen(true) }
+            return (name, bar(model, dark))
+        } + [("bar-not-finished-from-the-steps", bar(Self.stuckAfterAStep(), dark))]
+        let done = [("bar-done", "Your chart shows bars now"), ("bar-done-two-lines", "I put the garden party into your calendar for Saturday at three")].map { name, said in
+            let (model, link, _) = Self.pretendServer()
+            model.session.submit("Make it a bar chart")
+            Self.end(link, as: "done", saying: said)
+            return (name, bar(model, dark))
+        }
+        let guided = Self.modes.map { mode in ("bar-\(mode.name)", bar(Self.guided(mode.mode, title: mode.title, saying: mode.said), dark)) }
+        let open = [("bar-details", false, TextSize.standard), ("bar-details-live", true, .standard), ("bar-details-live-larger-text", true, .larger)].map { name, isLive, size in
+            let (model, link, _) = Self.pretendServer(size: size, isLive: isLive)
+            if isLive { link.onEvent?(.ready(["v": 1, "epoch": 1, "live": true, "hosted": "models.example.com"])) }
+            model.showsDetails = true
             return (name, bar(model, dark))
         }
         let places: [(String, String, JSONValue?)] = [
@@ -144,16 +168,20 @@ import SwiftUI
         let accounts = Self.accounts.map { name, account, state in
             (name, draw(SettingsView(model: Self.pretendServer(account: account, state: state).model), NSSize(width: 560, height: 1750), dark))
         }
-        let ownApps = Self.ownApps.map { name, app in
-            (name, draw(SettingsView(model: Self.pretendServer(ownApp: app, state: .resting).model), NSSize(width: 560, height: 1750), dark))
+        let models: [(String, ModelChoice, LocalState)] = [
+            ("settings-model-without-a-key", .usual, .needsKey), ("settings-model", .hosted("inkling-2-small"), .running),
+            ("settings-model-refused", .usual, .failed("OpenRouter does not take this key")),
+            ("settings-own-model", .own(OwnModel(address: "http://192.168.1.20:8000/v1", name: "my-model")), .running),
+        ]
+        let locals = models.map { name, choice, state in
+            (name, draw(SettingsView(model: Self.pretendLocal(choice, state)), NSSize(width: 560, height: 1750), dark))
         }
         let hearing = Self.hearing.map { name, state in
             (name, draw(SettingsView(model: Self.pretendServer(hearing: FakeHearingFiles(state)).model), NSSize(width: 560, height: 1650), dark))
         }
-        let reminder = [("bar-key-runs-out", bar(Self.pretendServer(ownApp: .pretend(endsIn: 4)).model, dark))]
         let gaps: [(String, Missing)] = [
             ("paused", .paused),
-            ("server", .server), ("connection", .connection), ("screen", .permission(.screen, wasAllowed: false)),
+            ("server", .server), ("key", .key), ("connection", .connection), ("screen", .permission(.screen, wasAllowed: false)),
             ("screen-older-copy", .permission(.screen, wasAllowed: true)), ("microphone", .permission(.microphone, wasAllowed: false)),
             ("clicking", .permission(.accessibility, wasAllowed: false)),
         ]
@@ -164,7 +192,7 @@ import SwiftUI
         ]
         let overlay = [("drawings", draw(
             OverlayView(session: Self.model(in: "drawings") { $0.drawings.count == 4 }.session).background(Color(nsColor: .windowBackgroundColor)), NSSize(width: 980, height: 600), dark))]
-        return (bars + questions + extra + connections + unheard + lives + firstTry + onward + strip + larger + settings + accounts + ownApps + hearing + reminder + missing + listening + overlay).map { ($0.0, $0.1) }
+        return (bars + questions + extra + connections + unheard + lives + firstTry + done + guided + open + onward + strip + larger + settings + accounts + locals + hearing + missing + listening + overlay).map { ($0.0, $0.1) }
     }
 
     static var accounts: [(name: String, account: Account, state: LinkState)] {
@@ -185,17 +213,6 @@ import SwiftUI
         ("settings-speech-missing", .missing(left: 707_000_000, of: 707_000_000)), ("settings-speech-loading", .loading(done: 210_000_000, of: 707_000_000)),
         ("settings-speech-ready", .ready), ("settings-speech-offline", .failed(.offline, left: 300_000_000)),
     ]
-
-    static var ownApps: [(name: String, app: OwnApp)] {
-        let forgotten = OwnApp.pretend(endsIn: 20)
-        forgotten.forget()
-        return [
-            ("settings-own-app-last-key", forgotten),
-            ("settings-own-app-without-a-key", .pretend()), ("settings-own-app", .pretend(endsIn: 29)),
-            ("settings-own-app-runs-out", .pretend(endsIn: 4)),
-            ("settings-own-app-refused", .pretend(endsIn: 20, problem: "Semafore does not take the key for your app any more.")),
-        ]
-    }
 
     /// Each state, and a chapter that reaches it.
     static let moments: [(state: BarState, chapter: String?)] = [
@@ -246,11 +263,12 @@ import SwiftUI
     }
 
     static func lacking(_ missing: Missing) -> AppModel {
-        let (model, _, _) = switch missing {
-        case .server: pretendServer(destination: .notChosen)
-        case .connection: pretendServer(canConnect: false)
-        case .permission(let permission, _): pretendServer(refused: [permission])
-        case .paused: pretendServer(isLive: true)
+        let model = switch missing {
+        case .server: pretendServer(destination: .notChosen).model
+        case .connection: pretendServer(canConnect: false).model
+        case .key: pretendLocal(.usual, .needsKey)
+        case .permission(let permission, _): pretendServer(refused: [permission]).model
+        case .paused: pretendServer(isLive: true).model
         }
         if missing == .paused { model.pauseScreen(true) }
         if case .permission(_, let wasAllowed) = missing { model.wasAllowed = { _ in wasAllowed } }
@@ -268,17 +286,29 @@ import SwiftUI
         return model
     }
 
+    /// Runs the server in the app, which is made up here.
+    static func pretendLocal(_ choice: ModelChoice, _ state: LocalState) -> AppModel {
+        let clock = ManualClock(), local = PretendLocal(keys: state == .needsKey ? [] : ["openrouter"])
+        var settings = AppSettings()
+        (settings.destination, settings.model, settings.finishedSetup) = (.thisMac, choice, true)
+        let model = AppModel(store: MemorySettings(settings), permissions: FakePermissions(.all()), clock: clock, canConnect: true, local: local) { _ in
+            LiveComputer(session: Demo(clock: clock, core: RustCore()).session, tryOut: nil, start: {}, end: {})
+        }
+        local.state = state
+        return model
+    }
+
     /// Looks as if it was connected to a server. The link in it reaches nothing.
-    static func pretendServer(size: TextSize = .standard, core: (any Core)? = nil, account: Account? = nil, ownApp: OwnApp? = nil, hearing: (any HearingFilesLoading)? = nil, state: LinkState = .connected, isLive: Bool = false,
+    static func pretendServer(size: TextSize = .standard, core: (any Core)? = nil, account: Account? = nil, hearing: (any HearingFilesLoading)? = nil, state: LinkState = .connected, isLive: Bool = false,
         destination: Destination = .server(address: "maximus.example.com"), canConnect: Bool = true, refused: [Permission] = []
     ) -> (model: AppModel, link: NoLink, clock: ManualClock) {
         let clock = ManualClock(), link = NoLink()
         var settings = AppSettings()
-        settings.destination = account != nil ? .semafore : ownApp != nil ? .ownApp : destination
+        settings.destination = account != nil ? .semafore : destination
         settings.textSize = size
         (settings.finishedSetup, settings.askedLiveScreen, settings.liveScreen) = (true, true, isLive)
         let model = AppModel(
-            store: MemorySettings(settings), permissions: FakePermissions(.all(but: refused)), clock: clock, canConnect: canConnect, account: account, ownApp: ownApp, hearing: hearing
+            store: MemorySettings(settings), permissions: FakePermissions(.all(but: refused)), clock: clock, canConnect: canConnect, account: account, hearing: hearing
         ) { wish in
             let computer = PracticeComputer(world: PracticeWorld(), clock: clock)
             return LiveComputer(
@@ -293,19 +323,64 @@ import SwiftUI
         return (model, link, clock)
     }
 
+    /// Requests in which nothing is done for the person.
+    static let modes: [(name: String, mode: String, title: String, said: String?)] = [
+        ("showing", "show", "Where do I change the font", nil), ("helping", "help", "Waiting: the menu is open", "Click Insert at the top"),
+        ("helping-looks", "help", "Help me add a chart", nil), ("watching", "watch", "Waiting: the download is finished", nil),
+    ]
+
+    static func guided(_ mode: String, title: String, saying words: String? = nil) -> AppModel {
+        let (model, link, _) = pretendServer()
+        model.session.submit("Please help me with this")
+        guide(link, mode, title: "Looking")
+        if let words { link.onEvent?(.say(["v": 1, "epoch": 1, "task": "t", "ask": 1, "text": .string(words)])) }
+        guide(link, mode, title: title)
+        return model
+    }
+
+    static func guide(_ link: NoLink, _ mode: String, title: String) {
+        link.onEvent?(.task(["v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1, "state": "working", "title": .string(title), "mode": .string(mode)]))
+    }
+
+    /// One step worked, the next was out of date, and the server gave up without a word. The bar says so from the steps.
+    static func stuckAfterAStep() -> AppModel {
+        let (model, link, _) = pretendServer()
+        model.session.submit("Mark the title and make it blue")
+        let step: [String: JSONValue] = ["v": 1, "epoch": 1, "task": "t", "ask": 1, "frame": 1, "display": 1]
+        link.onEvent?(.task(.object(step.merging(["rev": 2, "state": "working", "title": "Working"]) { $1 })))
+        link.onEvent?(.action(.object(step.merging(["rev": 2, "id": "a1", "kind": "note", "text": "Here"]) { $1 })))
+        link.onEvent?(.action(.object(step.merging(["rev": 1, "id": "a2", "kind": "click", "x": 500, "y": 500, "target": ["label": "Title", "role": "button"]]) { $1 })))
+        link.onEvent?(.task(.object(step.merging(["rev": 2, "state": "failed"]) { $1 })))
+        return model
+    }
+
+    /// One step works, and then the server gives up.
+    static func noteAndGiveUp(_ link: NoLink) {
+        let step: [String: JSONValue] = ["v": 1, "epoch": 1, "task": "t", "ask": 1, "frame": 1, "display": 1, "rev": 1]
+        link.onEvent?(.task(.object(step.merging(["state": "working", "title": "Working"]) { $1 })))
+        link.onEvent?(.action(.object(step.merging(["id": "a1", "kind": "note", "text": "Here"]) { $1 })))
+        link.onEvent?(.task(.object(step.merging(["state": "failed"]) { $1 })))
+    }
+
     /// The server gives the first request up, as it does after some steps that did not work.
-    static func fail(_ link: NoLink) {
-        let task: [String: JSONValue] = ["v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": 1]
+    static func fail(_ link: NoLink, ask: Int = 1, saying words: String? = "I opened the page, but couldn't find Saturday in your calendar") {
+        end(link, ask: ask, as: "failed", saying: words)
+    }
+
+    /// The server works on a request, says something about it if it has words, and ends it.
+    static func end(_ link: NoLink, ask: Int = 1, as state: String, saying words: String?) {
+        let task: [String: JSONValue] = ["v": 1, "epoch": 1, "task": "t", "rev": 1, "ask": .number(Double(ask))]
         link.onEvent?(.task(.object(task.merging(["state": "working", "title": "Working"]) { $1 })))
-        link.onEvent?(.say(.object(task.merging(["text": "It did not work. Please have a look."]) { $1 })))
-        link.onEvent?(.task(.object(task.merging(["state": "failed"]) { $1 })))
+        if let words { link.onEvent?(.say(.object(task.merging(["text": .string(words)]) { $1 }))) }
+        link.onEvent?(.task(.object(task.merging(["state": .string(state)]) { $1 })))
     }
 
     final class NoLink: ServerLink {
         var onEvent: ((ServerEvent) -> Void)?
         func connect() {}
         func disconnect() {}
-        func send(track: String, payload: JSONValue) {}
+        private(set) var sent: [(track: String, payload: JSONValue)] = []
+        func send(track: String, payload: JSONValue) { sent.append((track, payload)) }
         private(set) var pictures = 0
         func send(_ frame: CapturedFrame) { pictures += 1 }
         func send(samples: [Float]) {}

@@ -182,7 +182,7 @@ class MadeUpService:
         fine = [{**PRIVATE, "only": [one]} for one in (self.provider, *self.others)]
         if question.get("provider") not in fine:
             return "provider"
-        if unknown := question.keys() - FIELDS:
+        if unknown := question.keys() - FIELDS - {"session_id"}:  # that one only helps it to remember
             return f"unknown: {', '.join(sorted(unknown))}"
         if question["model"] != self.model or "effort" not in question.get("reasoning", {}):
             return "model"

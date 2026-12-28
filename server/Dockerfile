@@ -9,6 +9,9 @@ WORKDIR /app
 COPY requirements.lock ./
 RUN pip install --no-cache-dir --no-deps --require-hashes -r requirements.lock
 COPY src ./src
+# Which commit this is, for whoever asks a running server. See src/maximus_server/revisions.py.
+ARG MAXIMUS_REVISION=
+ENV MAXIMUS_REVISION=${MAXIMUS_REVISION}
 
 # Nothing is written to disk, so the container also runs with a read-only file system.
 USER 10001:10001

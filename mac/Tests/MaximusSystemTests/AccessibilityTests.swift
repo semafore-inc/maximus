@@ -19,7 +19,7 @@ final class FakeNode: AccessibleNode {
     }
 
     func read(_ name: String) throws -> Any? {
-        if silent.contains(name) { throw NoAnswer() }
+        if silent.contains(name) { throw NoAnswer(why: "\(name) -25200") }
         return values[name]
     }
 
@@ -32,6 +32,16 @@ final class FakeNode: AccessibleNode {
 }
 
 struct AccessibilityTests {
+    /// Such a control is refused like a password field, so the log has to tell why, without a word of what it shows.
+    @Test func theLogSaysWhichQuestionWasNotAnswered() {
+        let button = FakeNode("AXButton", [kAXTitleAttribute: "Quarterly plan"])
+        #expect(Element(button).whyUnsure == nil)
+        button.silent = [kAXSubroleAttribute]
+        #expect(Element(button).whyUnsure == "AXSubrole -25200" && Element(button).place.secure == nil)
+        button.silent = [kAXRoleAttribute]
+        #expect(Element(button).whyUnsure == "AXRole -25200")
+    }
+
     /// Joins a control to what it holds, both ways, and gives every one of them the same window.
     @discardableResult private func tree(_ top: FakeNode, _ children: [FakeNode], window: FakeNode? = nil) -> Element {
         top.values[kAXChildrenAttribute] = children.map(Element.init)
@@ -693,5 +703,18 @@ struct AccessibilityTests {
         let loop = FakeNode("AXGroup", app: safari)
         loop.values[kAXParentAttribute] = Element(loop)
         #expect(part(loop) == nil, "a tree without an end")
+    }
+}
+
+extension AccessibilityTests {
+    @Test func checkboxStatesAndScrollbarsComeFromAccessibility() {
+        let check = Element(FakeNode("AXCheckBox", [kAXValueAttribute: NSNumber(value: 1)]))
+        #expect(check.observedState == "on")
+        let bar = Element(FakeNode("AXScrollBar", [kAXValueAttribute: NSNumber(value: 0.25)]))
+        let area = Element(FakeNode("AXScrollArea", [kAXVerticalScrollBarAttribute: bar]))
+        let child = Element(FakeNode("AXStaticText", [kAXParentAttribute: area]))
+        #expect(child.observedScroll?.vertical == 0.25)
+        #expect(Element(FakeNode("AXCheckBox", [kAXValueAttribute: NSNumber(value: 0.5)])).observedState == nil)
+        #expect(Element(FakeNode("AXButton", [kAXValueAttribute: NSNumber(value: 1)])).observedState == nil)
     }
 }

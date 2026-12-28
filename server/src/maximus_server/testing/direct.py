@@ -7,18 +7,26 @@ from collections.abc import Callable, Coroutine
 from typing import Any
 
 from ..session import LiveSession
+from ..thin.session import ThinSession
 
 Listener = Callable[[str, dict[str, Any]], None]
+
+
+def _cancel(tasks: list[asyncio.Task[None]]) -> None:
+    for task in tasks:
+        task.cancel()
 
 
 class DirectRuntime:
     """Does what semafore-sdk does for a session: cancels old work and refuses what it still sends."""
 
-    def __init__(self, listener: Listener) -> None:
+    def __init__(self, listener: Listener, late: float = 0.0) -> None:
+        """With ``late``, old work goes on for so many seconds, as it can on a real runtime."""
+        self.late = late
         self._listener = listener
         self._intent = 0
         self._tasks: dict[asyncio.Task[None], bool] = {}
-        self.session: LiveSession | None = None
+        self.session: LiveSession | ThinSession | None = None
         self.failures: list[BaseException] = []
 
     def publish(self, topic: str, data: dict[str, Any]) -> None:
@@ -28,9 +36,11 @@ class DirectRuntime:
     def replace_intent(self, intent: dict[str, Any]) -> None:
         """Cancels whatever was started for the old request."""
         self._intent += 1
-        for task, fenced in list(self._tasks.items()):
-            if fenced:
-                task.cancel()
+        old = [task for task, fenced in self._tasks.items() if fenced]
+        if self.late:
+            asyncio.get_running_loop().call_later(self.late, _cancel, old)
+        else:
+            _cancel(old)
 
     def start_work(self, turn: int) -> None:
         """See :class:`~maximus_server.session.Runtime`."""
@@ -49,7 +59,7 @@ class DirectRuntime:
         for task in list(self._tasks):
             task.cancel()
 
-    def _get(self) -> LiveSession:
+    def _get(self) -> LiveSession | ThinSession:
         if self.session is None:
             raise RuntimeError("connect a session first")
         return self.session

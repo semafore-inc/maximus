@@ -1,4 +1,6 @@
+import MaximusDemo
 import MaximusKit
+import MaximusLink
 import MaximusSignIn
 
 @testable import MaximusSetup
@@ -16,15 +18,25 @@ import MaximusSignIn
     var takesToken = true
     var account: Account?
     var connection: LinkState?
+    var pretendLocal: PretendLocal?
+    var local: (any LocalServing)? { pretendLocal }
+    private(set) var used: [ModelDraft] = []
     var looksForUpdates: Bool? = true
     var hearing: (any HearingFilesLoading)?
     var heardHere = HeardHere.later
+    var passedOn = PassedOn.notSaid
 
     func change(_ change: (inout AppSettings) -> Void) { change(&settings) }
     func useServer(_ destination: Destination, token: String) -> String? {
         guard problem == nil else { return problem }
         if case .server(let address) = destination { saved = (address, token) }
         settings.destination = destination
+        return nil
+    }
+    func use(_ draft: ModelDraft) -> String? {
+        guard problem == nil else { return problem }
+        used.append(draft)
+        (settings.model, settings.destination) = (draft.choice, .thisMac)
         return nil
     }
     private(set) var changes = 0

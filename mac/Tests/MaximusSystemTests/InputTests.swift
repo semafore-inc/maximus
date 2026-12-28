@@ -52,14 +52,14 @@ struct InputTests {
     }
 
     @Test func aLineBreakNeverPressesPlainReturn() {
-        let steps = InputPlan.typing("Hi\nthere\r\nyou")
+        let steps = InputPlan.typing("Hi\nthere\r\nyou", keys: .ansi)
         let returns = steps.filter { if case .keyDown(36, _) = $0 { true } else { false } }
         #expect(returns == [.keyDown(36, .maskShift), .keyDown(36, .maskShift)])
-        #expect(!steps.contains { if case .text(let text) = $0 { text.contains("\n") } else { false } })
+        #expect(!steps.contains { $0.typed.contains { $0.isNewline } })
     }
 
     @Test func chordsNeedOneKnownKey() throws {
-        #expect(try InputPlan.chord(["cmd", "s"]).first == .keyDown(1, .maskCommand))
+        #expect(try InputPlan.chord(["cmd", "s"]).contains(.keyDown(1, .maskCommand)))
         #expect(throws: InputPlanError.self) { try InputPlan.chord(["cmd", "launch"]) }
         #expect(throws: InputPlanError.self) { try InputPlan.chord(["cmd"]) }
         #expect(throws: InputPlanError.self) { try InputPlan.chord(["a", "b"]) }
@@ -91,13 +91,13 @@ struct InputTests {
         let own = try #require(OwnEvents.make(.keyDown(1, []), source: nil).first)
         #expect(PersonWatcher.classify(own, last: nil) == .nothing)
         let key = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 1, keyDown: true))
-        #expect(PersonWatcher.classify(key, last: nil) == .used(.key))
+        #expect(PersonWatcher.classify(key, last: nil) == .used(.typing))
         let escape = try #require(CGEvent(keyboardEventSource: nil, virtualKey: 53, keyDown: true))
         #expect(PersonWatcher.classify(escape, last: nil) == .escape)
         let move = try #require(
             CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: CGPoint(x: 10, y: 0), mouseButton: .left))
         #expect(PersonWatcher.classify(move, last: CGPoint(x: 9, y: 0)) == .nothing)
-        #expect(PersonWatcher.classify(move, last: .zero) == .used(.mouse))
+        #expect(PersonWatcher.classify(move, last: .zero) == .used(.pointer))
     }
 
     @Test func nothingIsSentOnceCutReturns() async {
@@ -268,10 +268,10 @@ struct ReviewTests {
     @Test func aShortcutPressesTheKeyThatGivesThatLetter() throws {
         // On a French keyboard, A and Q change places.
         let french = KeyLayout(plain: ["a": 12, "q": 0])
-        #expect(try InputPlan.chord(["cmd", "a"], on: french).first == .keyDown(12, .maskCommand))
+        #expect(try InputPlan.chord(["cmd", "a"], on: french).contains(.keyDown(12, .maskCommand)))
         #expect(throws: InputPlanError.unknownKey("1")) { try InputPlan.chord(["cmd", "1"], on: french) }
         let changing = KeyLayout(plain: ["x": 11], withCommand: ["x": 7])
-        #expect(try InputPlan.chord(["cmd", "x"], on: changing).first == .keyDown(7, .maskCommand))
+        #expect(try InputPlan.chord(["cmd", "x"], on: changing).contains(.keyDown(7, .maskCommand)))
         #expect(try InputPlan.chord(["x"], on: changing).first == .keyDown(11, []))
     }
 
@@ -340,6 +340,14 @@ struct ReviewTests {
             }
         }
         return root.path
+    }
+
+    @Test func commonAppNamesResolveToTheCheckedBundle() throws {
+        let root = try folder([("Google Chrome", "com.google.Chrome", nil)])
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        #expect(InstalledApps.reading("Chrome", in: [root]).at.bundle == "com.google.Chrome")
+        #expect(InstalledApps.reading("Google Chrome.app", in: [root]).at.bundle == "com.google.Chrome")
+        #expect(InstalledApps.find("Chrome/../../bin/sh", in: [root]) == nil)
     }
 
     @Test func onlyTheCheckedAppCanBeOpened() throws {

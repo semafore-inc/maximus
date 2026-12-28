@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from dataclasses import replace
 from itertools import pairwise
 
 from . import messages as m
+from .changes import MOVES as OFTEN
 from .changes import has_changed, moved_by_itself
+from .clear import Waits, has_gone_on
+from .effects import Effect, expected, seen
 from .gate import NO_PICTURE
-from .harmless import only_moves_around
+from .harmless import is_plain_and_undone, is_taken_back_at_once, only_moves_around
 from .moved import has_moved
+from .parts import may_change_a_look, only_grew, only_thanks, part_about, whole_way
 from .proof import Prover
 from .rules import may_limit
 from .runtime import Publish
-from .seeing import Frame
+from .seeing import Area, Frame
 from .state import Turn
 from .tasks import (
     Step,
@@ -35,6 +40,12 @@ from .trying import CLICKS, MAY_BE_OUT, aims_anew, what_ran
 MOST = 2
 #: So many changes just before a step, none of them ours, mean that something moves on the screen.
 MOVES = 2
+#: How often one more of a step waits for the check to say what the last one did. Then the person decides.
+HOLDS = 2
+
+
+def _place(area: Area) -> tuple[int, int, int, int]:
+    return area.x, area.y, area.width, area.height
 
 
 class Holder(Prover):
@@ -45,6 +56,8 @@ class Holder(Prover):
     _asked_whether: frozenset[str] = frozenset()  #: Steps that the person was asked about.
     _wants_again: frozenset[str] = frozenset()  #: Those that they want once more.
     _looked: bool = False  #: Whether a step was held for a newer picture since the last one went out.
+    _came_late: frozenset[str] = frozenset()  #: Steps whose effect came after the model wrote them again.
+    _waits: tuple[Waits, ...] = ()  #: The steps that wait for the end of a sentence, and what was known then.
 
     # ---- what is still being said ------------------------------------------------------------
 
@@ -56,11 +69,123 @@ class Holder(Prover):
         moment then. Words that it said are not for us do not belong to the request any more.
         """
         ours = self.task.utterances if self.task is not None else ()
-        return self._speech.cut or any(u in self._open and self._briefing.knows(u) for u in ours)
+        half = any(u in self._open and self._briefing.knows(u) for u in ours)
+        return self._speech.cut or half or bool(self._unread_ends())
+
+    def _unread_ends(self) -> tuple[str, ...]:
+        """Finished sentences that the model knows only in part, if the rest is more than a "please"."""
+        ours = self.task.utterances if self.task is not None else ()
+        ended = (u for u in ours if u not in self._open and self._briefing.knows(u))
+        return tuple(u for u in ended if not self._was_told(u) and not self._only_got_thanks(u))
+
+    def _was_told(self, utterance: str) -> bool:
+        return self._briefing.was_told_all(self._transcript, (utterance,))
+
+    def _only_got_thanks(self, utterance: str, kind: str = "") -> bool:
+        """Whether all that the model does not know of this sentence is a "please" or the like."""
+        return only_thanks(self._told_now().get(utterance, ""), self._transcript.text(utterance), kind)
+
+    def _only_grew(self, utterance: str) -> bool:
+        """Whether the model was told of this sentence, and all that it was told still stands."""
+        return only_grew(self._told_now().get(utterance, ""), self._transcript.text(utterance))
+
+    def _ends_well(self, utterance: str, action: m.Action | None = None) -> bool:
+        """Whether a sentence went on with other orders after a whole part that leads somewhere.
+
+        Then a step of that part which changes nothing still holds, although the model has not read the end.
+        Without a step, this says whether there may be one.
+        """
+        label = None if action is None else action.target.label if action.target is not None else ""
+        told = self._told_now().get(utterance, "")
+        return whole_way(told, self._transcript.text(utterance), label)
 
     def _must_hear_all(self, action: m.Action, frame: Frame) -> bool:
-        """Whether a step has to wait, because the end of its sentence may change what it means."""
-        return self._from_half and not only_moves_around(action, self.frames.names(frame.number))
+        """Whether a step has to wait, because the end of its sentence may change what it means.
+
+        A switch waits only until its part of the sentence is over. One more click takes it back. So does a
+        plain button that its counterpart undoes, and never one that sends, buys, deletes or confirms.
+        """
+        names = self.frames.names(frame.number)
+        if not self._from_half or only_moves_around(action, names):
+            return False
+        early = is_taken_back_at_once(action, names) or is_plain_and_undone(action, names)
+        return not (self._part_is_over(action) and early)
+
+    def _part_is_over(self, action: m.Action) -> bool:
+        """Whether nothing that is still said can be about this step, as far as anybody can tell.
+
+        The first time, this also notes what the model knew when it wrote the step. Nothing counts after a
+        cut, where nobody knows what was said. Words that the model has not read hold the step only if they
+        may stop or change the work, as they hold every other step.
+        """
+        waiting = tuple(w for w in self._waits if any(w.action is queued for queued, _ in self._gate.queue))
+        found = self._wait_of(action)
+        self._waits = waiting if any(w is found for w in waiting) else (*waiting, found)
+        return self._is_clear(action) and not self._overtaken(action)
+
+    def _wait_of(self, action: m.Action) -> Waits:
+        """What the model knew when it wrote this step, which may be now."""
+        known = next((w for w in self._waits if w.action is action), None)
+        return known if known is not None else Waits(action, self._told_now())
+
+    def _is_clear(self, action: m.Action) -> bool:
+        """Whether the model named a step again after the sentence had gone on, or knew that when it wrote it.
+
+        The second counts only if the words themselves say that the part with this control is over.
+        """
+        return not self._speech.cut and (self._wait_of(action).is_over or self._is_clear_in_words(action))
+
+    def _is_clear_in_words(self, action: m.Action) -> bool:
+        """The second alone. Once the sentence is finished, only this lets a step go ahead of its end.
+
+        Only the newest sentence can say so. What an older one said of this control was for another step.
+        """
+        name = self.task.utterances[-1] if self.task is not None and self.task.utterances else ""
+        wrote = self._wait_of(action).wrote.get(name)
+        if wrote is None or action.target is None:
+            return False
+        part = part_about(action.target.label, self._transcript.text(name), over=name not in self._open)
+        return part is not None and has_gone_on({name: part}, {name: wrote})
+
+    def _stays(self, action: m.Action, frame: Frame, unread: bool) -> bool:
+        """Whether a waiting step is not sent now. ``unread``: the model has not read the newest words.
+
+        Then only a switch goes whose part of the sentence is over, or any step if those words are only a
+        "please". All else waits until it has read them.
+        """
+        if self._must_hear_all(action, frame):
+            return True
+        if not unread or self._all_but_thanks(action):
+            return False
+        return not self._from_half or only_moves_around(action, self.frames.names(frame.number))
+
+    def _all_but_thanks(self, action: m.Action) -> bool:
+        """Whether nobody speaks now, and the model knows all that matters for this step."""
+        ours = self.task.utterances if self.task is not None else ()
+        known = (self._was_told(u) or self._only_got_thanks(u, action.kind) for u in ours)
+        return not self._speaking and all(known)
+
+    def _drop_unsure(self) -> None:
+        """The sentence is finished, and the model has not read all of it. Keeps the steps that still hold.
+
+        Of several, only the first ones: what comes after a step that has to go may count on it.
+        """
+        queue = self._gate.queue
+        stops = next((at for at, one in enumerate(queue) if self._stays(*one, True)), len(queue))
+        self._gate.queue = queue[stops:]
+        self._drop_queue()
+        self._gate.queue = queue[:stops]
+
+    def _named_again(self, again: tuple[m.Action, ...]) -> None:
+        """The model has read newer words, and wrote these waiting steps once more."""
+        known = self._told_now()
+        self._waits = tuple(
+            replace(w, named=known) if any(same_place(w.action, one) for one in again) else w
+            for w in self._waits
+        )
+
+    def _told_now(self) -> dict[str, str]:
+        return self._briefing.told(self.task.utterances if self.task is not None else ())
 
     # ---- a screen that may have changed ---------------------------------------------------------
 
@@ -74,17 +199,20 @@ class Holder(Prover):
         if action.draws or action.kind in ("scroll", "open_app"):
             return False
         if self._turn is not None and self._turn.lost and not is_named(action):
-            why = "a step before it was not in the format"
+            why, code = "a step before it was not in the format", "lost_line"
         elif before is not None and opens(before) and not self._goes_with(action, before):
-            why = "the step before it may have opened something"
+            why, code = "the step before it may have opened something", "opened"
         elif not is_named(action) and self._may_be_astray(frame):
-            why = "nobody knows whether the text before it is in the right field"
+            why, code = "nobody knows whether the text before it is in the right field", "astray"
             self._blind = max(1, self._blind)  # so the next question waits for a picture of that text
-        elif not self._looked and self._is_for_another_screen(action, frame):
-            self._looked, why = True, "the screen has changed since you were asked"
+        elif self._is_for_another_screen(action, frame) and (
+            not self._looked or self._saw_only_a_part(frame)
+        ):
+            self._looked, why, code = True, "the screen has changed since you were asked", "changed"
         else:
             return False
         self.counters["looked_first"] += 1
+        self.counters[f"looked_first_{code}"] += 1
         self._drop_queue("the screen has changed")
         self._briefing.note(
             f"not sent: {describe(action)}, because {why}. Look at the newest picture. "
@@ -103,6 +231,28 @@ class Holder(Prover):
         """
         texts = [s for s in self._mine() if s.astray and s.verdict != "yes" and self._has_time(s)]
         return any(frame.number <= (s.after or s.frame) for s in texts)
+
+    def _saw_only_a_part(self, frame: Frame) -> bool:
+        """Whether the model's picture is from the middle of what the steps of an earlier answer did.
+
+        Several went out at once, and fewer pictures had brought a change by then than steps ran. A slow
+        program shows them one after the other, so what the model writes from such a picture comes once more.
+        A film brings more changes than steps, and the wait ends when the steps have had their time.
+        """
+        ran = [s for s in self._mine() if s.status == "done" and not s.action.draws]
+        earlier = [s for s in ran if s.frame != frame.number]
+        if not earlier:
+            return False
+        last = max(earlier, key=lambda s: s.ended)
+        together = [s for s in earlier if s.frame == last.frame]
+        if len(together) < MOVES or not self._has_time(last):
+            return False
+        first = min(together, key=lambda s: s.ended)
+        pictures = [p for p in self.frames.after(first.after or 0) if p.number <= frame.number]
+        changes = [
+            now for was, now in pairwise(pictures) if any(has_changed(was, now, s.action) for s in together)
+        ]
+        return len(changes) < len(together)
 
     @staticmethod
     def _goes_with(action: m.Action, before: m.Action) -> bool:
@@ -275,11 +425,84 @@ class Holder(Prover):
             return False
         self._wanted_again |= {last.id}  # so somebody looks what it did
         came = early and (last.verdict == "yes" or self._shows_more(saw, latest, last, action))
+        if not (waits or came) and last.id not in self._came_late:
+            # It had its time and showed nothing, and now something is there: the model wrote this before
+            # it could see that. Once for each step, since a film beside the button never ends.
+            came = self._shows_more(saw, latest, last, action)
+            self._came_late |= {last.id} if came else frozenset()
         if waits or came:
             self._wait_for_effect(action, 0.0 if came else until, turn)
             self._awaited = None if came else (action, saw)
             return True
+        if self._holds_uncertain(action, last, turn, saw):
+            return True
         return self._leads_to_nothing(action, [s for s in ran if s.sent >= since], turn)
+
+    def _effect_of(self, step: Step, saw: Frame | None = None) -> Effect:
+        """What a step is expected to change, and how much is known of that by now.
+
+        ``saw`` is the picture of the model, if what counts is what it could know when it wrote a step again.
+        """
+        expects = expected(step.action, self.frames.names(step.frame or 0), serious=step.serious)
+        state = seen(
+            step.status,
+            step.verdict,
+            has_time=self._now() < self._had_time(step),
+            clear=step.status == "done" and (self._shows_clearly(step, saw) or self._shows_its_own(step)),
+            serious=step.serious,
+        )
+        return Effect(expects, state)
+
+    def _shows_its_own(self, step: Step) -> bool:
+        """Whether a picture since the step shows a change that did not move before the work began.
+
+        A clock or a film moved before, or moves far more often than steps ran. A key has no place, so this
+        is all that a picture can say of it. Without the changed parts nobody can tell a clock from an
+        effect, and then any other picture counts, as it always did.
+        """
+        latest, mine = self.frames.latest, [s for s in self._mine() if not s.action.draws]
+        first = self.frames.get(min((s.frame for s in mine), default=0))
+        if latest is None or not self._shows_effect(step):
+            return False
+        if latest.areas is None or first is None or first.number < latest.since:
+            return True
+        moved_before = {_place(area) for area in latest.areas if area.number <= first.number}
+        new = Counter(_place(area) for area in latest.areas if area.number > (step.after or step.frame))
+        return any(place not in moved_before and often <= OFTEN * len(mine) for place, often in new.items())
+
+    def _holds_uncertain(self, action: m.Action, last: Step, turn: Turn, saw: Frame) -> bool:
+        """Whether one more of this step would do it twice, while nobody knows what the last one did.
+
+        It had its time, and no picture shows clearly what came of it. So the check looks, and the model is
+        asked again after that. If the check cannot tell either from what the model saw, the person decides.
+        A step that only leads somewhere, opens something or moves on goes out once more, as before.
+        """
+        effect = self._effect_of(last, saw)
+        # A yes of the person holds for the rest of the request.
+        wanted = any(s.id in self._wants_again and same_label(action, s.action) for s in self._mine())
+        if not effect.must_wait or wanted:
+            return False
+        self.counters["held_uncertain"] += 1
+        times = self._held_uncertain.get(last.id, 0)
+        # A check from before the model's picture says nothing about what the model has seen since.
+        looked = last.verdict == "unsure" and last.proved >= self._asked_with
+        if looked or times >= HOLDS:
+            self._asked_whether |= {last.id}
+            question = f"I {told(action)}, but I cannot see whether it worked. Shall I do it again?"
+            self._pause(question, self.runtime.publish)
+            return True
+        self._held_uncertain = {**self._held_uncertain, last.id: times + 1}
+        if last.verdict is not None:
+            self.steps = {**self.steps, last.id: replace(last, verdict=None)}  # so the check looks again
+        if not times:
+            self._briefing.note(
+                f"not sent again: {describe(action)} ran, and nothing shows yet whether it worked. If it "
+                f"did, {effect.expects.value}. One more would do it twice, so it waits until that is known. "
+                "Write it again only if the newest picture shows that the first one did nothing."
+            )
+        turn.ended, self._go_on = "look", True
+        self._rest_until, self._awaited = self._now() + self.options.check, (action, saw)
+        return True
 
     def _had_time(self, step: Step) -> float:
         """When a program has had the time to show this step."""
@@ -336,7 +559,7 @@ class Holder(Prover):
     def _start_clean(self) -> None:
         super()._start_clean()
         self._looked = False
-        self._asked_whether = self._wants_again = frozenset()
+        self._asked_whether = self._wants_again = self._came_late = frozenset()
 
     # ---- a step that changes nothing ----------------------------------------------------------
 
@@ -418,17 +641,35 @@ class Holder(Prover):
         """Whether the person said something, since the model was asked, that this step must not ignore.
 
         While they speak, the work goes on, but for words that may stop or change it. A sentence that is
-        finished is read first, in whatever language it is.
+        finished is read first, in whatever language it is. Only what could have started before its end still
+        may, if the part that asked for it was over.
         """
         if self.task is None:
             return False
         if not self._way_out.allows(action):
             return True
-        if self._briefing.was_told_all(self._transcript, self.task.utterances):
+        ours = self.task.utterances
+        if self._briefing.was_told_all(self._transcript, ours):
             return False
-        unread = self._briefing.unread(self._transcript, self.task.utterances)
-        finished = tuple(u for u in self.task.utterances if u not in self._open)
-        return may_limit(unread) or not self._briefing.was_told_all(self._transcript, finished)
+        unread = self._briefing.unread(self._transcript, ours)
+        if (may_change_a_look if only_moves_around(action) else may_limit)(unread):
+            return True
+        ended = (u for u in ours if u not in self._open and not self._was_told(u))
+        return not all(self._holds_after(u, action) for u in ended)
+
+    def _holds_after(self, utterance: str, action: m.Action) -> bool:
+        """Whether a step holds although the model has not read the end of this finished sentence."""
+        if self._only_got_thanks(utterance, action.kind):
+            return True
+        if only_moves_around(action):
+            return self._ends_well(utterance, action)
+        undone = self._one_click_undoes(action)
+        return undone and self._only_grew(utterance) and self._is_clear_in_words(action)
+
+    @staticmethod
+    def _one_click_undoes(action: m.Action) -> bool:
+        """Whether one more click takes a step back. What the picture says of it counts when it is sent."""
+        return is_taken_back_at_once(action) or is_plain_and_undone(action)
 
     def _too_early(self, action: m.Action, turn: Turn) -> bool:
         """Whether the model may only complete a text that its picture shows a part of.
@@ -509,6 +750,7 @@ class Holder(Prover):
         self._gate.queue = [q for q in self._gate.queue if not any(q[0] is action for action in dropped)]
         for action in dropped:
             self._briefing.note(f"not sent, because more was said: {describe(action)}.")
+        self._named_again(turn.again)
         if dropped:
             self._not_done()
 

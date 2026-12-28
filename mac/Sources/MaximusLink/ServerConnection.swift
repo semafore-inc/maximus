@@ -21,6 +21,9 @@ import MaximusKit
     static let lookMs: UInt64 = 5
     /// The system gives a picture at most every 100 ms. If none came for so long after a step, nothing has changed.
     static let settleMs: UInt64 = 150
+    /// For how long a picture is wanted at once after the person or a step did something. If none was taken by then, nothing
+    /// changed on the screen.
+    static let freshMs: UInt64 = 1000
     /// How long something that is on its way may take to leave after it was dropped.
     static let leaveMs: UInt64 = 250
     /// What waits in the client library for so long, although it could leave at once, waits behind something that is stuck.
@@ -131,12 +134,32 @@ import MaximusKit
     private var display = 0
     /// The largest picture that the server wants, if it says so. It counts for one connection.
     private var pictureLimit: PictureSize?
+    /// The most bytes of a sharp view that the server takes, if it takes any. It counts for one connection.
+    private var detailLimit: Int?
+    /// Goes up with every sharp view, so that only the newest is made.
+    private var detailRound = 0
+    /// Counts those that left, so that the server can tell their parts apart.
+    private var details = 0
+    /// When the parts of the last one were handed to the client library. They wait there in line, and cannot be taken back.
+    private var detailGivenAt: UInt64?
+    /// What a server may ask for. A smaller one shows nothing sharply.
+    static let detailBytes = 8192...(1 << 20)
+    /// The server takes a view in this many parts at most.
+    static let mostDetailParts = 16
+    /// For how long the parts of a view may still wait in the client library, also on a slow connection.
+    static let detailLeaveMs: UInt64 = 3000
+    /// How much of a sharp view goes into one message. The runtime takes 16 KiB, and these become 12,000 characters.
+    static let detailPiece = 9000
     private var waiting: Waiting?
     private var encoding: Waiting?
     /// Goes up whenever a picture that is being encoded must not leave.
     private var round = 0
     private var note: JSONValue?
     private var pictureFrom: UInt64 = 0
+    /// From when the server takes the next picture, whatever the live view asked for.
+    private var serverFrom: UInt64 = 0
+    /// A picture that was taken from this moment on does not wait for the pace of the live view, until the wish is over.
+    private var fresh: (from: UInt64, until: UInt64)?
     /// The time between two pictures that the live view asks for, on top of what the server's connection allows.
     private var paceMs: UInt64 = 0
     /// The app's number of the newest picture that came for this connection, whether or not it was handed over.
@@ -351,9 +374,11 @@ import MaximusKit
         numbers = PictureNumbers(after: lastPicture)
         (waiting, encoding, note, names) = (nil, nil, nil, nil)
         (basis, shown, pictureLimit) = (nil, nil, nil)
+        (detailLimit, detailGivenAt) = (nil, nil)
+        detailRound += 1
         sound = []
         isEnding = false
-        (pictureFrom, holdUntil, nextLook, newest) = (0, 0, nil, 0)
+        (pictureFrom, serverFrom, holdUntil, nextLook, newest) = (0, 0, 0, nil, 0)
     }
 
     private func opened(_ limits: WireLimits) {
@@ -445,7 +470,10 @@ import MaximusKit
         case .needsWhole: showAgain()
         case .message("maximus.ready", let message):
             pictureLimit = PictureSize(message["picture"])
+            detailLimit = Self.detailLimit(message["detail"])
             onEvent?(.ready(message))
+        case .message("maximus.look", let message): onEvent?(.look(message))
+        case .message("maximus.speed", let message): onEvent?(.speed(message))
         case .message("maximus.voice", let message): if let works = message["voice"]?.bool { onEvent?(.voice(works)) }
         case .message("maximus.task", let message): onEvent?(.task(message))
         case .message("maximus.say", let message): onEvent?(.say(message))
@@ -573,6 +601,75 @@ import MaximusKit
         look()
     }
 
+    // MARK: A sharp view
+
+    /// From `detail` in `maximus.ready`. Anything but a size that makes sense means that the server takes none.
+    private static func detailLimit(_ said: JSONValue?) -> Int? {
+        guard let bytes = said?["bytes"]?.number, bytes.isFinite, bytes >= Double(detailBytes.lowerBound) else { return nil }
+        return Int(min(bytes, Double(min(detailBytes.upperBound, mostDetailParts * detailPiece))))
+    }
+
+    public func send(_ detail: CapturedDetail) {
+        guard limits != nil, let most = detailLimit else { return }
+        detailRound += 1
+        let (mine, connection) = (detailRound, round)
+        encoder.encode(detail.image, PictureOrder(maxBytes: most)) { [weak self] made in
+            // Nobody is told if it could not be made: it only helps.
+            guard let self, detailRound == mine, round == connection, case .still(let data)? = made?.content else { return }
+            give(detail, data)
+        }
+    }
+
+    private func give(_ detail: CapturedDetail, _ data: Data) {
+        guard let wire, limits != nil, !data.isEmpty else { return }
+        details += 1
+        let starts = Array(stride(from: 0, to: data.count, by: Self.detailPiece))
+        for (index, start) in starts.enumerated() {
+            let piece = data.subdata(in: data.startIndex + start..<data.startIndex + min(start + Self.detailPiece, data.count))
+            let message = Self.part(index, of: starts.count, piece, number: details, epoch: epoch)
+                .merging(index == 0 ? about(detail) : [:]) { $1 }
+            // The server drops a view that lacks a part.
+            guard (try? wire.send(track: "maximus.detail", .object(message))) != nil else { return }
+        }
+        detailGivenAt = clock.nowMs
+    }
+
+    private static func part(_ index: Int, of count: Int, _ piece: Data, number: Int, epoch: Int) -> [String: JSONValue] {
+        [
+            "v": 1, "epoch": .number(Double(epoch)), "detail": .number(Double(number)), "part": .number(Double(index)),
+            "of": .number(Double(count)), "data": .string(piece.base64EncodedString()),
+        ]
+    }
+
+    /// What the first part says about the view.
+    private func about(_ detail: CapturedDetail) -> [String: JSONValue] {
+        let part = detail.part
+        var about: [String: JSONValue] = [
+            "frame": .number(Double(numbers.server(for: detail.frame))), "display": .number(Double(detail.display)),
+            "x": .number(part.x.rounded()), "y": .number(part.y.rounded()), "w": .number(part.width.rounded()),
+            "h": .number(part.height.rounded()), "width": .number(Double(detail.image.width)), "height": .number(Double(detail.image.height)),
+        ]
+        about["look"] = detail.look.map(JSONValue.string)
+        return about
+    }
+
+    // MARK: Pictures
+
+    /// One picture from before would take the place of the one that shows what happened, so it waits a moment for that one.
+    public func fresh(from ms: UInt64) {
+        let now = clock.nowMs
+        fresh = (min(ms, now), now + Self.freshMs)
+        guard limits != nil else { return }
+        if let waiting, waiting.takenAt < min(ms, now) { holdUntil = max(holdUntil, now + Self.settleMs) }
+        look()
+    }
+
+    /// Whether this picture is the one that was wished for.
+    private func isFresh(_ picture: Waiting) -> Bool {
+        guard let fresh, clock.nowMs <= fresh.until else { return false }
+        return picture.takenAt >= fresh.from
+    }
+
     /// The newest picture waits and is never lost, so that the server gets the screen as it is once nothing changes any more.
     public func pace(_ rate: Int?) { paceMs = rate.map { Self.wait(for: max(1, $0)) } ?? 0 }
 
@@ -595,6 +692,7 @@ import MaximusKit
         guard let wire, limits != nil else { return }
         // Asked first, because what is taken back does not wait any more.
         let doubt = arrivedBefore
+        let detailWaits = detailGivenAt.map { clock.nowMs < $0 + Self.detailLeaveMs } ?? false
         let soundWaits = wire.hasSound || !sound.isEmpty
         let patience = why == .requestOver ? Self.leaveMs : Self.clogMs
         let isPictureStuck = wire.hasPicture && clock.nowMs >= pictureGivenAt + patience
@@ -610,7 +708,7 @@ import MaximusKit
             } else if isPictureStuck || isNumberSpent {
                 cut(from: doubt)
             }
-        case .appHidden: if isPictureLeaving || isPictureStuck || isNumberSpent { cut(from: doubt) }
+        case .appHidden: if isPictureLeaving || isPictureStuck || isNumberSpent || detailWaits { cut(from: doubt) }
         case .password, .away, .stopped:
             sound = []
             let isSoundLeaving = wire.takeBackSound()
@@ -618,7 +716,8 @@ import MaximusKit
             let isHole = why != .stopped && soundWaits
             // Sound that waits behind sound means that nothing gets through.
             let isStuck = isPictureLeaving || isPictureStuck || isSoundStuck || isSoundLeaving && soundWaits
-            if isStuck || isHole || isNumberSpent {
+            // After `stop` a view of the screen as it was does no harm. At a password or a locked screen it must not arrive.
+            if isStuck || isHole || isNumberSpent || detailWaits && why != .stopped {
                 cut(from: doubt)
             } else if isSoundLeaving {
                 cutIfStuck(picture: false, sound: true)
@@ -670,7 +769,7 @@ import MaximusKit
     /// Returns when to look again, if a picture still waits.
     private func givePicture() -> UInt64? {
         guard countDropped(), let wire, let limits, let next = waiting, encoding == nil else { return nil }
-        let from = max(pictureFrom, holdUntil)
+        let from = max(isFresh(next) ? serverFrom : pictureFrom, holdUntil)
         guard clock.nowMs >= from else { return from }
         guard !wire.hasPicture else { return clock.nowMs + Self.lookMs }
         waiting = nil
@@ -680,6 +779,7 @@ import MaximusKit
         order.limit = pictureLimit
         order.isFollowed = limits.takesAreas
         order.basis = wholeFrom == nil && !wire.needsWhole ? basis : nil
+        order.focus = next.frame.focus
         encoder.encode(next.frame.image, order) { [weak self] made in
             guard let self, round == mine else { return }
             encoding = nil
@@ -721,7 +821,11 @@ import MaximusKit
                 shown = nil
                 if let from = wholeFrom, picture.frame.number >= from { wholeFrom = nil }
             }
-            pictureFrom = clock.nowMs + max(paceMs, Self.wait(for: limits.picturesPerSecond))
+            serverFrom = clock.nowMs + Self.wait(for: limits.picturesPerSecond)
+            pictureFrom = max(serverFrom, clock.nowMs + paceMs)
+            if isFresh(picture) { fresh = nil }
+            // The rest of the screen has changed as well. While nothing changes again, the system gives no new picture.
+            if made.isPartial, waiting == nil { waiting = picture }
         } catch {
             // It is closing. The event that says so follows.
         }

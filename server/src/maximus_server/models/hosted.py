@@ -7,9 +7,11 @@ that nobody needs any more is read on for a moment, because what it did cost com
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import math
+import secrets
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping
 from contextlib import aclosing, suppress
@@ -37,7 +39,7 @@ from .openrouter import (
     refusal,
     spent_today,
 )
-from .posting import posted
+from .posting import posted, sent
 
 log = logging.getLogger("maximus.hosted")
 
@@ -314,12 +316,16 @@ class HostedModel:
         *,
         reads_ahead: bool = False,
         account: Account | None = None,
+        rules: Rules | None = None,
     ) -> None:
-        self.name = service.rules.model
+        """``rules`` are for this one alone, instead of those of the service."""
+        self.rules = rules or service.rules
+        self.name = self.rules.model
         self.service, self.spending = service, spending
         self._reads_ahead = reads_ahead
         self.account = account or spending.session()
         self._stay = ""  #: Who is asked next, whatever happens.
+        self._secret = secrets.token_bytes(16)
 
     def for_session(self) -> HostedModel:
         """See :class:`~maximus_server.models.PerSession`. Each session has a limit of its own."""
@@ -329,11 +335,18 @@ class HostedModel:
         """The same session and its limit, for questions that never go on from a step."""
         return HostedModel(self.service, self.spending, account=self.account)
 
+    def for_reviews(self, thinking: str) -> HostedModel:
+        """See :class:`~maximus_server.models.ForReviews`. They count for the limit of the same session."""
+        rules = self.service.rules.that_think(thinking)
+        return HostedModel(self.service, self.spending, account=self.account, rules=rules)
+
+    def for_thinking(self, thinking: str) -> HostedModel:
+        """See :class:`~maximus_server.models.ForThinking`."""
+        return self.for_reviews(thinking)
+
     async def stream(self, conversation: Conversation, *, max_tokens: int) -> AsyncGenerator[str | End, None]:
         """See :class:`~maximus_server.models.ActionModel`."""
-        async with aclosing(
-            self._answer(conversation, max_tokens + self.service.rules.think_tokens)
-        ) as pieces:
+        async with aclosing(self._answer(conversation, max_tokens + self.rules.think_tokens)) as pieces:
             async for piece in pieces:
                 yield piece
 
@@ -345,7 +358,10 @@ class HostedModel:
         stay, self._stay = self._stay, ""
         offer = await self.service.offer(stay)
         hold = self.account.set_aside(offer.most(Size.of(conversation), room, self.service.reads))
-        question = _Question(self.service, offer, hold, conversation, room, warming=warming)
+        question = _Question(
+            self.service, offer, hold, conversation, room,
+            rules=self.rules, session=self._named(conversation), warming=warming,
+        )  # fmt: skip
         begun = False
         try:
             while True:
@@ -364,6 +380,10 @@ class HostedModel:
             raise
         finally:
             question.leave()
+
+    def _named(self, conversation: Conversation) -> str:
+        """What the service may call this session. After everything was forgotten, it is another name."""
+        return hashlib.sha256(self._secret + conversation.key.encode()).hexdigest()[:32]
 
     async def warm(self, conversation: Conversation) -> None:
         """Does nothing, unless somebody chose to pay for reading ahead."""
@@ -393,13 +413,19 @@ class _Question:
         conversation: Conversation,
         max_tokens: int,
         *,
+        rules: Rules | None = None,  #: How this one is asked. Without them, as the service always is.
+        session: str = "",
         warming: bool = False,  #: Then nobody needs an answer.
     ) -> None:
         self._service, self._offer, self._hold = service, offer, hold
-        self._post = posted(service.rules.body(max_tokens, offer.provider), conversation)
+        rules = rules or service.rules
+        body = rules.body(max_tokens, offer.provider, session)
+        self._post = posted(body, conversation, marked=rules.marked)
+        self._sent = sent(self._post, conversation.pictures)
         self._empty = not warming  #: Whether it is a fault that nothing was written so far.
         self._failed = False  #: The service says so itself, or says that an empty answer is whole.
         self._wrote = False  #: Whether the model wrote or thought anything.
+        self._unheard = False  #: Whether text came after everybody had left.
         self._found: asyncio.Queue[str | End | ModelError] = asyncio.Queue()
         self._limit: asyncio.Timeout | None = None
         self._left = self._done = False
@@ -534,6 +560,9 @@ class _Question:
         self._tell(end)
         if (end.prompt_tokens or 0) > self._most_read:
             self._service.learn(self._size, end.prompt_tokens or 0)
+        if self._empty and self._unheard:  # it had text, but the session had asked anew before it came
+            self._tell_unheard(usage)
+            return end
         if self._empty:  # some providers do that with 200, or put all of it into the thoughts
             self._tell_empty(reason, usage)
             self._failed = reason in ("stop", "error")  # with ``length``, it has used all its room
@@ -558,6 +587,7 @@ class _Question:
 
     def _pass_on(self, text: object, *, thinks: bool) -> None:
         if not (text or thinks) or self._left:
+            self._unheard = self._unheard or (isinstance(text, str) and bool(text.strip()))
             return
         waits = self._service.times.between
         if self._began is None and not text:
@@ -580,16 +610,26 @@ class _Question:
             known, written, thinking,
         )  # fmt: skip
 
+    @staticmethod
+    def _tell_unheard(usage: Mapping[str, Any]) -> None:
+        """A question that was taken back before its first word. Its text came, and nobody read it."""
+        more = usage.get("completion_tokens_details")
+        thinking = _tokens(more.get("reasoning_tokens")) if isinstance(more, dict) else None
+        log.info(
+            "an answer that nobody waited for: %s tokens written, %s of them thinking",
+            _tokens(usage.get("completion_tokens")), thinking,
+        )  # fmt: skip
+
     def _tell(self, end: End) -> None:
         """How fast it was and what it did cost, without a word of it."""
         first = "none" if self._began is None else f"{(self._began - self._asked) * 1000:.0f} ms"
         cost = "unknown" if self._cost is None else f"{self._cost:.6f} USD"
         log.info(
             "an answer of %s: first token %s, whole %.0f ms, cost %s, "
-            "%s tokens read (%s known, %d at most), %s more%s",
+            "%s tokens read (%s known, %d at most), %s more%s, %s",
             self._offer.provider, first, (time.monotonic() - self._asked) * 1000, cost,
             end.prompt_tokens, end.cached_tokens, self._most_read, end.output_tokens,
-            " with thinking" if end.thought else "",
+            " with thinking" if end.thought else "", self._sent,
         )  # fmt: skip
 
 

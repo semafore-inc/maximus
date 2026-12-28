@@ -1,10 +1,13 @@
 # Run your own server
 
+**Most people do not need this page.** The Mac app brings the server and runs it by itself. Read on if the server should
+run on another computer, or if you want to run the model yourself.
+
 Maximus needs two programs. The **live server** in this directory is small and needs no GPU. The **action model** runs
 in a model server such as [vLLM](https://docs.vllm.ai) and does.
 
-> The action model has not been chosen yet. [bench/README.md](bench/README.md) names the three candidates and what they
-> need. Nothing on this page has run with a real model yet.
+> The hosted model of the app has done real tasks. **Running a model yourself, as this page says, has not been tried yet.**
+> [bench/README.md](bench/README.md) names the candidates and what they need.
 
 ## Who may connect
 
@@ -179,6 +182,7 @@ is the name that the model server has to know the model by. If it is another one
 | `temperature` | Leave it at 0, so that the same screen gives the same step |
 | `places` | `thousandths` of the picture, or `pixels`. A model that misses everything probably needs the other one |
 | `held` | `true` lets vLLM allow only [the line format](LINE_FORMAT.md) while the model writes |
+| `hints` | For a hosted service only, and off if left out. `["session"]` sends a made-up name for each session, so that its questions reach the same machine, which may still know the start of them. The service can then tell which questions belong together. `["marks"]` marks up to where a question can be remembered, which some providers need. Some of them take more money for what is marked |
 | `providers` | Who is asked there, the first choice first, if not who it was tested with |
 | `tested_with` | The service, provider and thinking of the comparison. The live server uses them only if [you choose a hosted model](#a-hosted-model) |
 
@@ -195,15 +199,16 @@ alone. You choose one with a setting of its own:
 
 ## A hosted model
 
-> **Your words and the pictures of your screen go to the service, and each request costs money there.** So far this was
-> only tried against a made-up service.
+> **Your words and the pictures of your screen go to the service, and each request costs money there.**
 
-Without a GPU, the model can run at a hosted service. [OpenRouter](https://openrouter.ai) is the first. On your own Mac:
+**On your own Mac you need none of this:** the app runs this server itself, with your key from the Keychain. Start it by
+hand to see its log while you change it, or to run it on another computer. [OpenRouter](https://openrouter.ai) is the first
+service that it knows:
 
 1. At the service, make a key **with a credit limit that never resets**, and turn on "ZDR only" in the privacy settings of the account.
 2. Run `server/try-hosted.sh` and paste the key. Nothing of it is shown or stored.
-3. In the app's Settings, choose "This Mac" at "Maximus runs on", and turn on "Use my real screen, microphone and input".
-4. Type a request in the bar. Speech does not work yet.
+3. In the app's Settings, choose "My server" at "Maximus runs on", with the address `127.0.0.1:8765` and no token.
+4. Type a request in the bar, or say it if the app has its speech recognition.
 5. End it with Control+C, or with `server/try-hosted.sh stop` from another window. Its log says how fast each answer was
    and what it did cost.
 
@@ -321,8 +326,11 @@ platform must support WebSockets that stay open for hours, and must add encrypti
 only continue on the same copy of the server, so run one copy, or send each person to the same one every time.
 
 ```bash
-docker build -t maximus-server .
+docker build --build-arg MAXIMUS_REVISION="$(git rev-parse HEAD)" -t maximus-server .
 ```
+
+With the build argument, the server can tell which commit it runs: see
+[which revisions run](deploy/README.md#which-revisions-run).
 
 ## Settings
 
@@ -332,6 +340,7 @@ docker build -t maximus-server .
 | `MAXIMUS_MODEL_FILE` | What is special about that model: [a file](#another-model). Its name is the model's name, unless `MAXIMUS_MODEL` is set |
 | `MAXIMUS_MODEL_URL` | The address of its server, ending in `/v1` |
 | `MAXIMUS_MODEL_KEY` | The key for that server, if it has one |
+| `MAXIMUS_TELL_MODEL_HOST` | `yes` tells the app the host in `MAXIMUS_MODEL_URL`, so that its bar names it as the place that gets the pictures. For a model on another computer than this server |
 | `MAXIMUS_MODEL_KEY_FILE` | A file with that key instead, for platforms that give secrets as files |
 | `MAXIMUS_MODEL_SERVICE` | `openrouter` if the model runs there: [a hosted model](#a-hosted-model). It needs `MAXIMUS_MODEL_FILE` and a key. The next seven belong to it |
 | `MAXIMUS_MODEL_PROVIDER`, `MAXIMUS_MODEL_THINKING` | Who runs the model there, such as `deepinfra/fp8`, or several with commas, and how much it thinks: `none`, `minimal`, `low` and so on. Default: `providers` and `tested_with` in the model's file, as well as for `MAXIMUS_MODEL` |
@@ -342,6 +351,10 @@ docker build -t maximus-server .
 | `MAXIMUS_CHECK_MODEL` | Another model for the check after each step. Without it, the action model checks |
 | `MAXIMUS_CHECK_MODEL_FILE` | The same kind of file for that model |
 | `MAXIMUS_CHECK_MODEL_URL`, `MAXIMUS_CHECK_MODEL_KEY` | Where that model is |
+| `MAXIMUS_ASK_ABOUT_INTENT` | `yes` has the check model judge each step that the server doubts belongs to the request, before the step is sent. Without it, rules alone decide. Default: `no`. See [the README](README.md#choices-worth-knowing) |
+| `MAXIMUS_REVIEW_THINKING` | How much a hosted model thinks when the thin loop has it look whether a request is getting anywhere: `none`, `low`, `high` and so on. Each model takes only some of them. `MAXIMUS_MODEL_THINKING` is for all other questions. Default: `low` |
+| `MAXIMUS_STEP_THINKING` | How much a hosted model thinks about a step of the thin loop that is not plain: after answers that brought nothing on, after a correction, when a request that seemed finished was not, or when the model asks for time. If that does not help, it thinks one level more. Requests with several parts also get a plan. Plain steps are never thought about. `none` turns all of it off. Default: `low` |
+| `MAXIMUS_LOOP` | Which loop does the work. Default: `thin`, in [`thin/`](src/maximus_server/thin). `old` brings back the one before it, until both have been compared on real tasks. The thin loop keeps apart what you ask for: something else puts the open task aside, and you can go back to it. What you forbade there still holds, and a serious step is asked about once more. How well a hosted model understands that shows `python3 -m maximus_server.thin.meaning_try`, for about 0.01 USD. It does not use the check model, `MAXIMUS_ASK_ABOUT_INTENT` or `MAXIMUS_READ_AHEAD` |
 | `MAXIMUS_READ_AHEAD` | `yes` has the newest picture read before words come. Only for a model server of your own: it reads pictures that nobody has asked about. Default: `no` |
 | `MAXIMUS_WATCH_MINUTES` | How long "tell me when ..." watches the screen, in minutes. `0` does not watch. Default: `30`. The model is asked again up to every 2 to 10 seconds while the screen changes, and every 10 to 30 with a hosted model |
 | `MAXIMUS_TOKEN` | What each connection must bring. Required on every address but `127.0.0.1`. At least 24 letters, digits, `-`, `.`, `_` or `~` |
@@ -351,6 +364,11 @@ docker build -t maximus-server .
 | `MAXIMUS_SPEECH_PROVIDER` | What kind of server that is: `vllm`, which is the default, or `nemo` |
 | `MAXIMUS_SPEECH_FILE` | A file that says so instead, from [`deploy/speech/`](deploy/speech) |
 | `MAXIMUS_SPEECH_PROGRAM` | The full path of a recogniser on this computer, which the server starts itself. It takes the place of `MAXIMUS_SPEECH_URL` and `MAXIMUS_SPEECH_KEY`: [`beside.py`](src/maximus_server/recognisers/beside.py) says what the program is told |
+| `MAXIMUS_SPEECH_SECOND` | Who hears each sentence again when it has ended: `same`, which asks the first recogniser (only with `nemo`), or a program with the HTTP address of llama.cpp's server (`llama`) or of NeMo-Speech.cpp (`nemo`) |
+| `MAXIMUS_SPEECH_SECOND_PROGRAM` | The full path of that program, for `llama` and `nemo`. The server starts it like `MAXIMUS_SPEECH_PROGRAM` |
+| `MAXIMUS_SPEECH_SECOND_MS` | How much later than the first text the second one may come, from 100 to 3000. Default: 900 |
+| `MAXIMUS_SPEECH_WORDS_FILE` | Words that people often say, one in each line, 50 at most. Only some models use them |
+| `MAXIMUS_VOICE` | For `voice-on-mac.sh`: which model hears each sentence again. [The list](README.md#every-sentence-is-heard-twice) |
 | `MAXIMUS_VOICE_FOLDER` | Where `voice-on-mac.sh` keeps the speech model. Default: `~/.local/share/maximus/voice` |
 | `MAXIMUS_ALLOW_EVERYONE` | `yes` lets everybody in without a token. For servers behind another sign-in only |
 | `MAXIMUS_MOST_SESSIONS` | How many sessions may be open at once. 50 unless set |

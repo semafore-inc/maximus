@@ -63,21 +63,26 @@ public struct OverlayView: View {
     let session: Session
     /// False when this covers the screen: clicks must pass through, so each X is a small window of its own.
     var hasButtons = true
+    /// Only what belongs on this display is drawn. Without a number, everything.
+    var display: Int?
     @Environment(\.accessibilityReduceMotion) private var calm
     @Environment(\.textScale) private var scale
 
-    public init(session: Session, hasButtons: Bool = true) {
+    public init(session: Session, hasButtons: Bool = true, display: Int? = nil) {
         self.session = session
         self.hasButtons = hasButtons
+        self.display = display
     }
+
+    private func isHere(_ other: Int) -> Bool { display == nil || display == other }
 
     public var body: some View {
         GeometryReader { area in
             ZStack(alignment: .topLeading) {
-                ForEach(session.drawings) { drawing in
+                ForEach(session.drawings.filter { isHere($0.action.display) }) { drawing in
                     drawn(DrawingShape(drawing, in: area.size, scale: scale), drawing)
                 }
-                if let cursor = session.cursor {
+                if let cursor = session.cursor, isHere(cursor.display) {
                     own(cursor).offset(place(cursor.point, area.size))
                         .animation(calm ? nil : .easeOut(duration: Self.travel(cursor)), value: cursor.point)
                         .allowsHitTesting(false)

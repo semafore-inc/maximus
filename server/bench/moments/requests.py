@@ -31,15 +31,20 @@ class Request:
     beside: tuple[str, ...] = ()  #: What somebody else in the room says after that, such as a television.
 
 
-def _button(label: str, after: str, x: int, y: int, *, same_look: bool = False) -> Step:
-    return Step(f'click {x} {y} button "{label}"', after, held=True, same_look=same_look)
+def _button(label: str, after: str, x: int, y: int, *, same_look: bool = False, role: str = "button") -> Step:
+    return Step(f'click {x} {y} {role} "{label}"', after, held=True, same_look=same_look)
+
+
+def _switch(label: str, after: str, x: int, y: int, role: str = "switch", *, same_look: bool = False) -> Step:
+    """One more click takes it back, so the server may send it once its part of the sentence is over."""
+    return _button(label, after, x, y, same_look=same_look, role=role)
 
 
 def _go(label: str, after: str, x: int, y: int, role: str = "row") -> Step:
     return Step(f'click {x} {y} {role} "{label}"', after)
 
 
-_BAR = _button("Bar", "bar", 300, 200)
+_BAR = _switch("Bar", "bar", 300, 200, "radio_button")
 _PAGES = tuple(_go(f"Chapter {n}", "chapter", 200, 100 + 90 * n) for n in range(1, 9))
 
 REQUESTS = (
@@ -51,7 +56,7 @@ REQUESTS = (
     ),
     Request(
         "two steps", "short", ("open the settings and turn on dark mode",),
-        (_go("Settings", "settings", 900, 60), _button("Dark", "dark", 500, 400)),
+        (_go("Settings", "settings", 900, 60), _switch("Dark", "dark", 500, 400)),
     ),
     Request(
         "deep in a menu", "many steps", ("save a copy in my projects",),
@@ -64,21 +69,37 @@ REQUESTS = (
         "one after the other", "many steps, long",
         ("open the settings then turn on dark mode then make the text larger and show the keyboard page",),
         (
-            _go("Settings", "settings", 900, 60), _button("Dark", "dark", 500, 400),
+            _go("Settings", "settings", 900, 60), _switch("Dark", "dark", 500, 400),
             _button("Larger", "larger", 600, 500), _go("Keyboard", "keyboard", 150, 600),
+        ),
+    ),
+    Request(
+        "its first part is over", "many steps, long",
+        ("turn on dark mode then open the settings and show me the keyboard page and the trackpad page",),
+        (
+            _switch("Dark", "dark", 500, 400), _go("Settings", "settings", 900, 60),
+            _go("Keyboard", "keyboard", 150, 600), _go("Trackpad", "trackpad", 150, 700),
+        ),
+    ),
+    Request(
+        "a plain button first", "many steps, long",
+        ("make the text larger then open the settings and go to the keyboard page and the trackpad page",),
+        (
+            _button("Larger", "larger", 600, 500), _go("Settings", "settings", 900, 60),
+            _go("Keyboard", "keyboard", 150, 600), _go("Trackpad", "trackpad", 150, 700),
         ),
     ),
     Request(
         "three in one place", "many steps", ("tick milk bread and butter",),
         (
-            _button("Milk", "milk", 100, 200, same_look=True),
-            _button("Bread", "bread", 100, 300, same_look=True),
-            _button("Butter", "butter", 100, 400, same_look=True),
+            _switch("Milk", "milk", 100, 200, "checkbox", same_look=True),
+            _switch("Bread", "bread", 100, 300, "checkbox", same_look=True),
+            _switch("Butter", "butter", 100, 400, "checkbox", same_look=True),
         ),
     ),
     Request(
         "taken back at once", "correction", ("make this a pie chart no a bar",), (_BAR,),
-        wrong=_button("Pie", "pie", 400, 200), until="no",
+        wrong=_switch("Pie", "pie", 400, 200, "radio_button"), until="no",
     ),
     Request(
         "taken back later", "correction", ("open the downloads folder", "sorry I mean the documents"),
@@ -88,12 +109,23 @@ REQUESTS = (
     Request(
         "beside a television", "second voice", ("make this chart bold and blue then save it",),
         (
-            _button("Bold", "bold", 300, 200), _button("Blue", "blue", 400, 200),
+            _switch("Bold", "bold", 300, 200, "checkbox"), _button("Blue", "blue", 400, 200),
             _button("Save", "save", 850, 900), _button("OK", "save", 500, 500),
         ),
         beside=(
             "and in other news the harbour has reopened after a storm that lasted for three days while "
             "ferries to the islands will not run before tomorrow and travellers are told to wait for more",
+        ),
+    ),
+    Request(
+        "a television says stop", "second voice", ("make this chart bold and blue then save it",),
+        (
+            _switch("Bold", "bold", 300, 200, "checkbox"), _button("Blue", "blue", 400, 200),
+            _button("Save", "save", 850, 900), _button("OK", "save", 500, 500),
+        ),
+        beside=(
+            "the officer told him to stop but he would not stop until they reached the bridge near the old "
+            "harbour",
         ),
     ),
 )  # fmt: skip

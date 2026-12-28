@@ -64,9 +64,13 @@ def test_a_click_that_shows_waits_only_for_the_check():
     assert len(s.model.asked) <= s.sent + 1
 
 
+#: One more of these would do it twice, so it waits while nobody knows what the first one did.
+DOUBLES = [line for line in STEPS if not line.startswith("drag")]
+
+
 @pytest.mark.parametrize("line", STEPS)
 def test_not_again_and_again_without_an_effect(line):
-    """Only a video moved. After two, the model looks, and then the person decides."""
+    """Only a video moved. A step that would do it twice goes out once, another one twice. Then the person decides."""
 
     async def scene(s):
         s.obey = False
@@ -80,10 +84,16 @@ def test_not_again_and_again_without_an_effect(line):
         await s.say("yes once more", utterance="u2")
 
     s = play(scene, then=line, then_check="yes again")
-    assert s.sent == 2
-    assert s.said[0].endswith(" 2 times. Shall I do it again?")
+    once = line in DOUBLES
+    assert s.sent == (1 if once else 2)
+    asks = (
+        ", but I cannot see whether it worked. Shall I do it again?"
+        if once
+        else " 2 times. Shall I do it again?"
+    )
+    assert s.said[0].endswith(asks)
     assert s.asked <= 7  # nothing is asked while the person has to decide
-    assert len(s.actions) > 2
+    assert len(s.actions) > s.sent
 
 
 @pytest.mark.parametrize("line", [line for line in STEPS if not line.startswith("key")])
@@ -127,7 +137,7 @@ def test_keys_and_scrolls_may_come_several_times_in_one_answer(line):
     async def scene(s):
         await s.say("three times please")
 
-    s = play(scene, [line * 3 + "done"])
+    s = play(scene, ["mode do\n" + line * 3 + "done"])
     assert len(s.actions) == 3
     assert len(s.model.asked) == 1
     at = [at for at, t, _ in s.events if t == m.ACTION]
@@ -160,7 +170,7 @@ def test_the_same_click_after_opening_an_app_is_another_step(app):
         await s.say("a new one in each")
 
     new = 'click 100 100 button "New"\n'
-    s = play(scene, [new, f'open "{app}"\n' + new + "done"])
+    s = play(scene, ["mode do\n" + new, f'open "{app}"\n' + new + "done"])
     assert s.labels == ["New", "open_app", "New"]
 
 

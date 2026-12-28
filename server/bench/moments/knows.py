@@ -15,6 +15,7 @@ from maximus_server.models import End
 from maximus_server.prompt import CHECK_PROMPT
 
 from ..fake import Known, read_back
+from ..short import in_full, in_short, listed, newest
 from .computer import Look
 from .conditions import Conditions, Draws
 from .requests import Request, Step
@@ -58,10 +59,12 @@ class Knows:
             except asyncio.CancelledError:
                 self.dropped += 1
                 raise
-            newest = Conversation((conversation.messages[0], conversation.messages[-1]))
-            answer = self._act(read_back(conversation), read_back(newest).said)
+            last = Conversation((conversation.messages[0], conversation.messages[-1]))
+            known = read_back(conversation)
+            known = replace(known, sent=in_full(known.sent, listed(conversation)))
+            answer = self._act(known, read_back(last).said)
             self.empty += answer == "wait"
-            yield answer
+            yield in_short(answer, newest(conversation))
         yield End(True)
 
     async def warm(self, conversation: Conversation) -> None:
@@ -99,7 +102,8 @@ class Knows:
             return "wait"
         if done >= len(steps):
             return "done" if known.finished else "wait"
-        return "\n".join(s.line for s in lines if s.line not in known.sent) or "wait"
+        unsent = [s.line for s in lines if s.line not in known.sent]
+        return "\n".join(["mode do", *unsent]) if unsent else "wait"  # the mode, as the prompt asks
 
     def _check(self, conversation: Conversation) -> str:
         pictures = [p for p in conversation.messages[1].parts if isinstance(p, Picture)]

@@ -15,9 +15,21 @@ public enum InputStep: Sendable, Equatable {
     case scroll(at: CGPoint, dx: Double, dy: Double)
     case keyDown(CGKeyCode, CGEventFlags)
     case keyUp(CGKeyCode, CGEventFlags)
-    /// At most 20 UTF-16 units, which is what one keyboard event can carry.
+    /// At most 20 UTF-16 units, which is what one keyboard event can carry. A page takes it for the words of an input method.
     case text(String)
+    /// One letter, as its key gives it.
+    case stroke(KeyStroke)
     case wait(milliseconds: Int)
+}
+
+/// A letter, and the key that gives it.
+public struct KeyStroke: Sendable, Equatable {
+    let text: String
+    /// 0 if no single key of the layout gives this letter. The event then carries the letter all the same.
+    let code: CGKeyCode
+    let flags: CGEventFlags
+
+    init(_ text: String, code: CGKeyCode, flags: CGEventFlags = []) { (self.text, self.code, self.flags) = (text, code, flags) }
 }
 
 public enum InputPlanError: Error, Equatable {
@@ -39,7 +51,8 @@ public enum InputPlan {
         return places.first { !isCovered($0) } ?? places[0]
     }
 
-    static func steps(for action: Action, on display: CGRect, keys: KeyLayout = .ansi) throws -> [InputStep] {
+    /// - Parameter byKey: whether text goes out letter by letter, as from a keyboard. See `typing`.
+    static func steps(for action: Action, on display: CGRect, keys: KeyLayout = .ansi, byKey: Bool = true) throws -> [InputStep] {
         func place(_ point: ScreenPoint?) throws -> CGPoint {
             guard let point else { throw InputPlanError.notInput(action.kind.rawValue) }
             return DisplaySpace.point(point, on: display)
@@ -58,7 +71,7 @@ public enum InputPlan {
                     at: try place(action.point), dx: action.scroll.x / 1000 * display.width,
                     dy: action.scroll.y / 1000 * display.height)
             ]
-        case .type: return typing(action.text ?? "")
+        case .type: return typing(action.text ?? "", keys: byKey ? keys : nil)
         case .key: return try chord(action.keys, on: keys)
         default: throw InputPlanError.notInput(action.kind.rawValue)
         }
@@ -79,12 +92,18 @@ public enum InputPlan {
         return [.press(.left, start, clicks: 1), .wait(milliseconds: 40)] + moves + [.release(.left, end, clicks: 1)]
     }
 
+    /// Every letter is a key press of its own. Chrome takes an event with more than one letter for the words of an input
+    /// method, and tells the page of no key. An editor that begins with the first key, as a cell of a table does, then never begins.
+    ///
     /// A line break goes as Shift and Return, because plain Return sends the message in many chat apps.
-    static func typing(_ text: String) -> [InputStep] {
+    /// - Parameter keys: without them, the text goes in pieces: for an input method, which would take single letters for the
+    ///   beginning of a word, and for what is no field, where a letter could press a shortcut of the page.
+    static func typing(_ text: String, keys: KeyLayout?) -> [InputStep] {
         let lines = text.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
         return lines.enumerated().flatMap { index, line -> [InputStep] in
-            let start: [InputStep] = index == 0 ? [] : [.keyDown(36, .maskShift), .keyUp(36, .maskShift)]
-            return start + pieces(of: line).flatMap { [.text($0), .wait(milliseconds: 6)] }
+            let start: [InputStep] = index == 0 ? [] : pressing(36, with: .maskShift)
+            guard let keys else { return start + pieces(of: line).flatMap { [.text($0), .wait(milliseconds: 6)] } }
+            return start + line.flatMap { [.stroke(keys.stroke(for: String($0))), .wait(milliseconds: 2)] }
         }
     }
 
@@ -113,7 +132,23 @@ public enum InputPlan {
         guard codes.count == 1 else { throw InputPlanError.unknownKey(names.joined(separator: "+")) }
         // Maximus must not open or minimise itself.
         guard codes[0] != 49 || !KeyNames.ownShortcuts.contains(flags) else { throw InputPlanError.notInput("own shortcut") }
-        return [.keyDown(codes[0], flags), .wait(milliseconds: 15), .keyUp(codes[0], flags)]
+        return pressing(codes[0], with: flags)
+    }
+
+    /// Each modifier goes down before the key and comes up after it, as on a real keyboard. The flags of the key alone do not
+    /// tell anybody that the modifier was let go: the list of apps of Command and Tab stayed open for ever.
+    private static func pressing(_ key: CGKeyCode, with flags: CGEventFlags) -> [InputStep] {
+        let held = KeyNames.modifierKeys.filter { flags.contains($0.flag) }
+        // fn stays with the key itself, because pressed alone it can open something.
+        let rest = held.reduce(flags) { $0.subtracting($1.flag) }
+        let downs = held.indices.map { index in
+            InputStep.keyDown(held[index].code, held[...index].reduce(rest) { $0.union($1.flag) })
+        }
+        let ups = held.indices.reversed().map { index in
+            InputStep.keyUp(held[index].code, held[..<index].reduce(rest) { $0.union($1.flag) })
+        }
+        let pause: [InputStep] = held.isEmpty ? [] : [.wait(milliseconds: 5)]
+        return downs + pause + [.keyDown(key, flags), .wait(milliseconds: 15), .keyUp(key, flags)] + pause + ups
     }
 }
 
@@ -139,6 +174,10 @@ enum KeyNames {
     static let modifiers: [String: CGEventFlags] = [
         "cmd": .maskCommand, "command": .maskCommand, "ctrl": .maskControl, "control": .maskControl,
         "alt": .maskAlternate, "option": .maskAlternate, "shift": .maskShift, "fn": .maskSecondaryFn,
+    ]
+    /// The left one of each, in the order they go down.
+    static let modifierKeys: [(code: CGKeyCode, flag: CGEventFlags)] = [
+        (55, .maskCommand), (59, .maskControl), (58, .maskAlternate), (56, .maskShift),
     ]
     static let codes: [String: CGKeyCode] = [
         "return": 36, "enter": 36, "tab": 48, "space": 49, "delete": 51, "backspace": 51, "escape": 53, "esc": 53, "f1": 122,

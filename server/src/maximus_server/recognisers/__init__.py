@@ -82,7 +82,12 @@ def recogniser_from(settings: SpeechSettings) -> Recogniser:
     make = PROVIDERS.get(provider) if isinstance(provider, str) else None
     if make is None:
         raise BadSettings(f"{where} can only be one of: {', '.join(sorted(PROVIDERS))}")
-    return make(settings)
+    quick = make(settings)
+    if settings.second is None:
+        return quick
+    from .second import with_second
+
+    return with_second(quick, settings, settings.second)
 
 
 __all__ = ["PROVIDERS", "Recogniser", "RecogniserError", "Spoken", "recogniser_from"]

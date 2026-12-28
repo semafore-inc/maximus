@@ -143,4 +143,109 @@ import Testing
         #expect(model.fieldText == "Open the garden page" && model.fieldRequests == before + 1)
         #expect(model.session.unfinished == nil && !model.session.isBusy, "only the person sends it")
     }
+
+    private func typed(_ link: Snapshots.NoLink) -> [String] { link.sent.filter { $0.track == "maximus.typed" }.compactMap { $0.payload["text"]?.string } }
+
+    @Test func continueSendsAFollowUpThatGoesOnFromHere() throws {
+        let (model, link, _) = Snapshots.pretendServer()
+        model.session.submit("Open the garden page")
+        Snapshots.fail(link)
+        #expect(model.notFinished?.offers == [.goOn, .showMe, .again])
+        model.fieldText = "Something else"
+        model.take(.goOn)
+        #expect(model.fieldText == "Something else" && model.session.unfinished == nil, "what the person is writing stays")
+        let sent = try #require(typed(link).last)
+        #expect(sent.contains("Open the garden page") && sent == NextTry.goOn.request(for: "Open the garden page"))
+        // If that fails too, the bar still names what the person asked for, and the next try does not grow.
+        Snapshots.fail(link, ask: 2)
+        #expect(model.session.unfinished == sent && model.notFinished?.asked == "Open the garden page")
+        model.take(.showMe)
+        #expect(typed(link).last == NextTry.showMe.request(for: "Open the garden page"))
+    }
+
+    @Test func tryAgainSendsTheSameRequestAfresh() throws {
+        let (model, link, _) = Snapshots.pretendServer()
+        model.session.submit("Open the garden page")
+        Snapshots.fail(link)
+        model.fieldText = "Something else"
+        model.take(.again)
+        #expect(typed(link) == ["Open the garden page", "Open the garden page"] && model.session.unfinished == nil)
+        #expect(model.fieldText == "Something else", "what the person is writing stays")
+        Snapshots.fail(link, ask: 2)
+        #expect(model.notFinished?.asked == "Open the garden page")
+    }
+
+    /// The bar still names the first request, and no try asks for a step that an earlier one did.
+    @Test func tryAgainNeverAsksForADoneStep() throws {
+        let (model, link, _) = Snapshots.pretendServer()
+        let asked = "Mark the title and make it blue", done = "Done already: left a note."
+        model.session.submit(asked)
+        Snapshots.noteAndGiveUp(link)
+        model.take(.again)
+        let sent = try #require(typed(link).last)
+        #expect(sent.hasPrefix("Do only what is left of this request: \(asked). \(done)"))
+        // The next try does nothing at all.
+        Snapshots.fail(link, ask: 2, saying: nil)
+        #expect(model.notFinished?.asked == asked)
+        model.take(.again)
+        #expect(typed(link).last?.contains(done) == true && typed(link).last?.components(separatedBy: asked).count == 2)
+        Snapshots.fail(link, ask: 3, saying: nil)
+        // Without a way to the server, the same words wait in the field, and what is known stays known.
+        model.pauseScreen(true)
+        model.take(.again)
+        #expect(model.fieldText.contains(done))
+        model.pauseScreen(false)
+        model.submitField()
+        Snapshots.fail(link, ask: 4, saying: nil)
+        #expect(model.notFinished?.asked == asked)
+        // Something else has nothing to do with it.
+        model.session.submit("Open the garden page")
+        Snapshots.fail(link, ask: 5)
+        model.take(.again)
+        #expect(typed(link).last == "Open the garden page")
+    }
+
+    /// Nothing would reach the server, so the person gets the words back and sends them when it can work.
+    @Test func withoutAServerTryAgainPutsTheWordsBack() {
+        let (model, link, _) = Snapshots.pretendServer()
+        model.session.submit("Open the garden page")
+        Snapshots.fail(link)
+        model.pauseScreen(true)
+        let before = typed(link).count
+        model.take(.again)
+        #expect(model.fieldText == "Open the garden page" && typed(link).count == before && model.session.unfinished == nil)
+    }
+
+    /// The server said nothing, and the bar still says what was done, and tells the server where it stopped.
+    @Test func withoutAWordOfTheServerTheStepsSayWhatHappened() throws {
+        let model = Snapshots.stuckAfterAStep()
+        let unfinished = try #require(model.notFinished)
+        #expect(unfinished.message == "I left a note, but could not click “Title”, because the request had changed meanwhile")
+        #expect(unfinished.offers == [.goOn, .showMe, .again])
+        #expect(NextTry.showMe.request(for: unfinished.asked, after: model.session.trail)?.hasSuffix("It stopped at: click “Title”.") == true)
+    }
+
+    @Test func showMeWhereAsksForGuidanceOnly() throws {
+        let (model, link, _) = Snapshots.pretendServer()
+        model.session.submit("Open the garden page")
+        Snapshots.fail(link)
+        model.take(.showMe)
+        let sent = try #require(typed(link).last)
+        #expect(sent.hasPrefix("Show me where") && sent.contains("do not click or type") && model.session.unfinished == nil)
+    }
+
+    @Test func onlyWhatCanWorkIsOffered() {
+        let (model, link, _) = Snapshots.pretendServer()
+        model.session.submit("Open the garden page")
+        Snapshots.fail(link, saying: nil)
+        #expect(model.notFinished?.offers == [.showMe, .again], "the server never said how far it came")
+        model.pauseScreen(true)
+        #expect(model.notFinished?.offers == [.again], "no picture would leave")
+        let before = typed(link).count
+        model.take(.showMe)
+        #expect(typed(link).count == before && model.session.unfinished != nil, "what is not offered does nothing")
+        model.pauseScreen(false)
+        link.onEvent?(.link(.tryingAgain("The server does not answer")))
+        #expect(model.notFinished.map { $0.offers == [.again] } ?? true, "nothing would reach the server")
+    }
 }

@@ -45,16 +45,16 @@ Offline    (x) Connection lost. Nothing is running         [Retry]
 
 ## First run
 
-1. Choose where it runs.
+1. Paste a key for the model and pick one, or choose a server of one's own.
 2. Allow Screen Recording, so it can see.
 3. Allow Accessibility, so it can click and type. Without it, Maximus can still explain and point.
 4. Allow the microphone, or skip it and type.
-5. Choose the shortcut.
-6. Give the first request.
+5. Give the first request.
 
 ## Settings
 
-Shortcut, custom instructions, action speed, model speed, keep focus, memory reset, and where it runs.
+Where it runs, the model, its key and the limit for a day, the shortcut, custom instructions, action speed, keep focus, hidden
+apps, memory reset, and which versions run.
 
 ## Deliberate differences
 

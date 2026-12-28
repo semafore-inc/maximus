@@ -88,6 +88,19 @@ fn handle(holder: &mut maximus_core, event: &str, now_ms: u64) -> CString {
     }
 }
 
+/// The version of this core and the commit that it was built from, such as `0.1.0 (def305f1c2ab)`, with `+changes`
+/// after the commit if the source differed from it, or `0.1.0 (revision unknown)`. Never null, and not to be freed.
+#[unsafe(no_mangle)]
+pub extern "C" fn maximus_core_revision() -> *const c_char {
+    const REVISION: &CStr = match CStr::from_bytes_with_nul(
+        concat!(env!("CARGO_PKG_VERSION"), " (", env!("MAXIMUS_CORE_REVISION"), ")\0").as_bytes(),
+    ) {
+        Ok(text) => text,
+        Err(_) => c"unknown",
+    };
+    REVISION.as_ptr()
+}
+
 /// Frees a string returned by `maximus_core_handle`. Null is fine.
 ///
 /// # Safety

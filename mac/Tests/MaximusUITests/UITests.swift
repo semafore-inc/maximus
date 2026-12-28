@@ -36,7 +36,9 @@ import Testing
 
     private final class PretendPanel: NSWindow {
         var isKey = false
+        var isShown = false
         override var isKeyWindow: Bool { isKey }
+        override var isVisible: Bool { isShown }
     }
 
     /// Windows that only say that they have the keyboard. None is shown.
@@ -54,6 +56,30 @@ import Testing
         other.isKey = true
         NotificationCenter.default.post(name: NSWindow.didResignKeyNotification, object: window)
         #expect(keeper.keyboard.isHeld, "it went to another of its windows")
+    }
+
+    /// Started from the Finder, Maximus is the app in front, and without the bar every key would still go to it.
+    @Test func theAppBeforeComesBackToTheFront() {
+        var isOwn = true, handed = 0
+        let window = PretendPanel(contentRect: .zero, styleMask: [.titled], backing: .buffered, defer: true)
+        let front = AppInFront(isMaximus: { isOwn }, handBack: { handed += 1; return true }, isReturnDown: { false })
+        let keeper = KeyboardKeeper(front: front) { [window] }
+        #expect(keeper.keyboard.giveUp() && handed == 1 && keeper.keyboard.isLeaving)
+        NotificationCenter.default.post(name: NSApplication.didResignActiveNotification, object: nil)
+        isOwn = false
+        #expect(!keeper.keyboard.isLeaving)
+        #expect(keeper.keyboard.giveUp() && handed == 1, "another app is in front already")
+        isOwn = true
+        window.isShown = true
+        keeper.keyboard.giveUp()
+        #expect(handed == 1 && !keeper.keyboard.isLeaving, "the person has the settings open")
+    }
+
+    @Test func whoWasInFrontIsTheLastOtherAppThatStillRuns() {
+        #expect(AppInFront.next(last: 7, isUsable: { _ in true }, below: [8, 9]) == 7)
+        #expect(AppInFront.next(last: 7, isUsable: { $0 != 7 }, below: [8, 9]) == 8)
+        #expect(AppInFront.next(last: nil, isUsable: { $0 == 9 }, below: [8, 9]) == 9)
+        #expect(AppInFront.next(last: nil, isUsable: { _ in true }, below: []) == nil)
     }
 
     @Test func theOverlayNeverTakesTheKeyboard() {
@@ -342,7 +368,7 @@ import Testing
         chosen.destination = .server(address: "my-server.local")
         chosen.hiddenApps = ["com.example.bank"]
         #expect(size(chosen, problem: true).height > size(AppSettings()).height, "the address has a field of its own")
-        for destination in [Destination.semafore, .ownApp, .thisMac] {
+        for destination in [Destination.semafore, .thisMac] {
             chosen.destination = destination
             #expect(size(chosen).height > 0)
         }

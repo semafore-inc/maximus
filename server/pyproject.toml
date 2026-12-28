@@ -64,6 +64,13 @@ mypy_path = "src"
 packages = ["maximus_server", "bench"]
 explicit_package_bases = true
 
+# The bodies of the tests are checked. Their functions need no types of their own.
+[[tool.mypy.overrides]]
+module = ["bench.tests.*"]
+disallow_untyped_defs = false
+disallow_incomplete_defs = false
+disallow_untyped_calls = false
+
 [[tool.mypy.overrides]]
 module = ["semafore.*"]
 ignore_missing_imports = true

@@ -19,7 +19,10 @@ public struct RealInputPermit: Sendable {
 
     private let hidden: HiddenApps
     private let front = FrontApps()
+    /// Keeps the pictures on the display that the person works on.
+    private let watch: DisplayWatch
     private var displays: (any NSObjectProtocol)?
+    private var forward: (any NSObjectProtocol)?
 
     /// The computer below is the person's own. Tests have to bring a made-up one.
     static let isTest = NSClassFromString("XCTestCase") != nil || CommandLine.arguments.contains { $0.contains(".xctest") }
@@ -35,11 +38,14 @@ public struct RealInputPermit: Sendable {
         precondition(!Self.isTest, "A test must never reach the real screen, microphone or input")
         let core = RustCore(settings: settings.core)
         let clock = SystemClock()
-        // Only the main display for now: the contract's display 1.
-        let display: @MainActor (Int) -> CGRect? = { $0 == 1 ? CGDisplayBounds(CGMainDisplayID()) : nil }
+        // The main display is the contract's display 1, and the others follow: see `DisplayList`.
+        let display: @MainActor (Int) -> CGRect? = { DisplayList.real.bounds($0) }
+        let watch = DisplayWatch(clock: clock)
         let hidden = HiddenApps(Set(settings.hiddenApps))
         let lister = ControlLister(hidden: hidden, screen: .real, clock: clock, displays: display)
-        let finder = ControlFinder.real(isOwnKeyboard: { keyboard.isHeld })
+        let finder = ControlFinder.real(isOwnKeyboard: { keyboard.isHeld }, isLeaving: { keyboard.isLeaving })
+        // From the first step on, and not only once a setting changes.
+        keyboard.keeps = settings.keepFocus
         let reader = AccessibilityReader(hidden: hidden, finder: finder, displays: display)
         let stand = TryOutLink(reader: reader, clock: clock, checkWindow: { reader.checkWindow(reply: $0) }) {
             guard let point = CGEvent(source: nil)?.location, let area = display(1), area.contains(point) else { return nil }
@@ -47,31 +53,39 @@ public struct RealInputPermit: Sendable {
         }
         let tryOut = server == nil ? stand : nil
         let session = Session(
-            core: core, screen: ScreenCapture(hidden: { hidden.now }), microphone: Microphone(), targets: reader,
+            core: core, screen: ScreenCapture(watch: watch, hidden: { hidden.now }), microphone: Microphone(), targets: reader,
             input: RealInput(
                 permit: RealInputPermit(), reader: reader, hidden: hidden, keyboard: keyboard, displays: display),
             link: server?.link ?? stand, clock: clock, destination: server?.name ?? "this Mac only", speed: settings.actionSpeed, keyboard: keyboard, controls: lister,
             isTypingPassword: { IsSecureEventInputEnabled() }, hearing: hearing, heardHere: heardHere, sound: Speakers())
         session.frontApp = { [front] in front.bundle(at: $0) }
+        session.frontWindow = { [weak watch] in watch?.frontPart(on: $0) }
         tryOut?.session = session
         if let tryOut { lister.onEnd = { [weak tryOut] in tryOut?.read($0) } }
-        let pointer = PointerGate.real(hidden, clock: clock) { [weak session] point in
-            guard let area = display(1) else { return }
-            // On another display it is not over anything that Maximus sees.
-            let place = point.flatMap { area.contains($0) ? DisplaySpace.point($0, in: area) : nil }
-            session?.pointer(at: place, display: 1)
+        let pointer = PointerGate.real(hidden, clock: clock) { [weak session, weak watch] point in
+            let list = DisplayList.real
+            watch?.pointer(at: point)
+            // Without a place, the last one is forgotten. That is so over a hidden app.
+            guard let point, let number = list.number(at: point), let area = list.bounds(number) else {
+                session?.pointer(at: nil, display: 1)
+                return
+            }
+            session?.pointer(at: DisplaySpace.point(point, in: area), display: number)
         }
         watcher = PersonWatcher(
             password: .real(finder) { [weak session] in session?.passwordField(focused: $0) },
-            onNotice: { [weak session] notice in
+            onNotice: { [weak session, weak watch] notice in
                 switch notice {
-                case .used(let source): session?.personUsed(source)
+                case .used(let act):
+                    session?.personDid(act)
+                    if act == .click { watch?.frontChanged() }
                 case .escape: session?.escape()
                 case .nothing: break
                 }
             },
             onPointer: { pointer.moved(to: $0) }, onLook: { pointer.lookAgain() })
         self.hidden = hidden
+        self.watch = watch
         self.tryOut = tryOut
         self.session = session
     }
@@ -82,13 +96,23 @@ public struct RealInputPermit: Sendable {
         // The pictures would go on showing a display that is no longer the main one.
         displays = displays ?? NotificationCenter.default.addObserver(
             forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main
-        ) { [weak session] _ in MainActor.assumeIsolated { session?.lookAfresh() } }
+        ) { [weak session, weak watch] _ in
+            MainActor.assumeIsolated {
+                watch?.look()
+                session?.lookAfresh()
+            }
+        }
+        forward = forward ?? NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main
+        ) { [weak watch] _ in MainActor.assumeIsolated { watch?.frontChanged() } }
+        watch.frontChanged()
     }
     public func end() {
         watcher.stop()
         front.stop()
         displays.map(NotificationCenter.default.removeObserver)
-        displays = nil
+        forward.map(NSWorkspace.shared.notificationCenter.removeObserver)
+        (displays, forward) = (nil, nil)
     }
 
     /// From now on, nothing in these apps is seen, read, clicked or typed into.

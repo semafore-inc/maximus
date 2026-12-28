@@ -134,6 +134,11 @@ class Checker:
         answer = await self._ask(talk, (AGAIN,))
         return answer.found.get(AGAIN, UNSURE).answer == "yes" and AGAIN not in answer.doubted
 
+    async def judge(self, prompt: str, facts: tuple[str, ...], label: str) -> Verdict:
+        """One verdict about words alone, without a picture. Raises :class:`ModelError`."""
+        talk = Conversation().add("system", prompt).add("user", *facts, _form((label,)))
+        return (await self._ask(talk, (label,))).found.get(label, UNSURE)
+
     async def _answers(
         self,
         before: Frame,

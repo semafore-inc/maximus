@@ -19,6 +19,7 @@ from maximus_server.demo import demo_model
 from maximus_server.models import ActionModel, ModelError
 from maximus_server.models.hosted import HostedModel
 from maximus_server.models.making import HostedInPixels, hosted_from, sparing
+from maximus_server.revisions import Served, served
 from maximus_server.runtime import Options
 from maximus_server.settings import BadSettings
 from maximus_server.speech import SpeechSource
@@ -65,6 +66,15 @@ def phase(name: str) -> Iterator[None]:
         print(f"SEMAPHORE_PHASE {name} end", flush=True)
 
 
+def _options(hosting: Hosting) -> Options:
+    options = Options(
+        # At a service, every picture that is read ahead would be paid for.
+        read_ahead=hosting.service is None or hosting.service.reads_ahead,
+        ask_about_intent=hosting.ask_about_intent,
+    )
+    return options if hosting.service is None else sparing(options)
+
+
 async def run(
     hosting: Hosting,
     env: Mapping[str, str],
@@ -77,15 +87,12 @@ async def run(
     made = _model(hosting, engines)
     model = SharedModel(made)
     places = Places(hosting.places, slow=hosting.slow, model=model)
-    # At a service, every picture that is read ahead would be paid for.
-    options = Options(read_ahead=hosting.service is None or hosting.service.reads_ahead)
-    if hosting.service is not None:
-        options = sparing(options)
     agent = build_agent(
         model,
         speech=speech_from(hosting.speech, engines),
-        options=options,
+        options=_options(hosting),
         hosted=hosting.service.pictures_go_to if hosting.service is not None else None,
+        served=_served(hosting, made, engines),
     )
     try:
         async with _live(agent) as (inside, serving):
@@ -141,6 +148,18 @@ def _model(hosting: Hosting, engines: Mapping[str, Engine]) -> ActionModel:
         return hosted_from(hosting.profile, service.hosted, service.url, service.key, reads_ahead=service.reads_ahead)
     vision = engines["vision"]
     return salted(hosting.profile, hosting.model, f"{vision.url}/v1", api_key=vision.key)
+
+
+def _served(hosting: Hosting, model: ActionModel, engines: Mapping[str, Engine]) -> Served:
+    """Who serves the model, for whoever asks which revisions run. Of an address, only the name of the host."""
+    if (service := hosting.service) is not None:
+        asked = model.hosted if isinstance(model, HostedInPixels) else model
+        rules = asked.service.rules if isinstance(asked, HostedModel) else None
+        name = rules.model if rules is not None else hosting.model
+        return served(name, "", service=service.hosted.service, providers=rules.providers if rules else ())
+    if hosting.model == DEMO:
+        return Served(DEMO, "a stand-in, no model")
+    return served(hosting.model, engines["vision"].url)
 
 
 async def _start(engines: Mapping[str, Engine], model: ActionModel, seconds: float) -> None:

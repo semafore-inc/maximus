@@ -3,8 +3,6 @@ import Foundation
 public enum Destination: Codable, Sendable, Hashable {
     case notChosen
     case semafore
-    /// The person's own app on Semafore's platform, for them alone.
-    case ownApp
     case server(address: String)
     case thisMac
 
@@ -12,7 +10,6 @@ public enum Destination: Codable, Sendable, Hashable {
         switch self {
         case .notChosen: "nowhere yet"
         case .semafore: "Semafore"
-        case .ownApp: "your app at Semafore"
         case .server(let address): address.isEmpty ? "your server" : address
         case .thisMac: "this Mac"
         }
@@ -31,7 +28,8 @@ public enum ActionSpeed: String, Codable, Sendable, CaseIterable {
     }
 }
 
-public enum ModelSpeed: String, Codable, Sendable, CaseIterable { case automatic, faster, careful }
+/// Whether a click in another app is done by that app itself where it can be, so that it does not come to the front and the
+/// keyboard stays where it is. `automatic`: only while the person writes to Maximus. `never`: always with the mouse.
 public enum KeepFocus: String, Codable, Sendable, CaseIterable { case automatic, always, never }
 
 public enum TextSize: String, Codable, Sendable, CaseIterable {
@@ -77,10 +75,12 @@ public struct Shortcut: Codable, Sendable, Hashable, Identifiable {
 
 public struct AppSettings: Codable, Sendable, Equatable {
     public var destination = Destination.notChosen
+    /// For the server in this app. Any other server has a model of its own.
+    public var model = ModelChoice.usual
+    public var usdPerDay = DailyLimit.usual
     public var shortcut = Shortcut.controlSpace
     public var instructions = ""
     public var actionSpeed = ActionSpeed.balanced
-    public var modelSpeed = ModelSpeed.automatic
     public var keepFocus = KeepFocus.automatic
     public var corner = BarCorner.centre
     /// On top of the text size set in System Settings.
@@ -106,7 +106,7 @@ public struct AppSettings: Codable, Sendable, Equatable {
     public var stayConnectedMs = 300_000
 
     /// How long after the person's last move or key in another app work goes on. Not saved, or an old file would bring back an old value.
-    static let resumeAfterMs = 750
+    static let resumeAfterMs = Int(PauseTimes.afterPointerMs)
     /// How long typing that came from an unfinished sentence waits for the rest of it. Never felt, because the person still speaks.
     static let editWaitMs = 400
 
@@ -133,10 +133,11 @@ public struct AppSettings: Codable, Sendable, Equatable {
         }
         let base = AppSettings()
         destination = read(.destination, base.destination)
+        model = read(.model, base.model).usable
+        usdPerDay = DailyLimit.usable(read(.usdPerDay, base.usdPerDay))
         shortcut = read(.shortcut, base.shortcut)
         instructions = read(.instructions, base.instructions)
         actionSpeed = read(.actionSpeed, base.actionSpeed)
-        modelSpeed = read(.modelSpeed, base.modelSpeed)
         keepFocus = read(.keepFocus, base.keepFocus)
         corner = read(.corner, base.corner)
         textSize = read(.textSize, base.textSize)

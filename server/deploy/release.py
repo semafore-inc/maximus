@@ -125,6 +125,23 @@ def recipe_for(model: str, *, light: bool) -> str:
     return re.sub("(?m)^ARG ENGINE=.*$", f"ARG ENGINE={engine}", recipe)
 
 
+def source_revision() -> str | None:
+    """The commit of this checkout, with ``+changes`` if the source of the server differs from it."""
+
+    def git(*words: str) -> str | None:
+        try:
+            words = ("git", "-C", str(SERVER), *words)
+            done = subprocess.run(words, capture_output=True, text=True, check=False)
+        except OSError:
+            return None
+        return done.stdout.strip() if done.returncode == 0 else None
+
+    commit = git("rev-parse", "--short=12", "HEAD")
+    if commit is None:
+        return None
+    return commit + "+changes" if git("status", "--porcelain", "--", *PARTS) else commit
+
+
 def assemble(whole: dict[str, Any], source: dict[str, Any], model: str, project: Path = PROJECT) -> Path:
     """Copies what the image needs into a folder of its own, so that nothing else is ever sent anywhere."""
     state = project / ".sema"  # what sema-app remembers about deployments
@@ -138,6 +155,9 @@ def assemble(whole: dict[str, Any], source: dict[str, Any], model: str, project:
             shutil.copytree(SERVER / part, target, ignore=shutil.ignore_patterns("__pycache__"))
         else:
             shutil.copy2(SERVER / part, target)
+    # The server tells every app which commit it runs: maximus_server/revisions.py reads this file.
+    if (revision := source_revision()) is not None:
+        (project / "src/maximus_server/REVISION").write_text(revision + "\n", "utf-8")
     (project / "deploy/models").mkdir()
     shutil.copy2(HERE / "models" / f"{model}.json", project / "deploy/models")
     light = whole["gpu"]["count"] == 0

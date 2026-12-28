@@ -14,7 +14,7 @@ from maximus_server.models import ModelError
 BAR = 'click 500 300 button "Bar"'
 LINE = re.compile(
     r"^an answer \((?P<kind>[a-z ]+)\) after (?P<took>\d+) ms, (?P<why>[a-z ]+), (?P<screen>[a-z ]+), the person "
-    r"(?P<person>spoke|was quiet)$"
+    r"(?P<person>spoke|was quiet)(?:, dropped: (?P<dropped>[a-z_]+(?:, [a-z_]+)*)(?: \[[A-Za-z_; ]+\])?)?(?:, kept back: [a-z_, ]+)?$"
 )
 
 
@@ -110,6 +110,7 @@ def test_a_step_that_was_not_sent_is_not_told_as_one(told):
 def test_a_change_is_told_although_it_ends_the_answer_at_once(told):
     async def scene(s):
         await s.say("click bar")
+        await asyncio.sleep(0.3)  # the screen stands still, and the model is asked how to go on
         await s.say("no, make it a pie", utterance="u2")
 
     s = play(scene, [BAR, 'change "make it a pie"'], then="done")

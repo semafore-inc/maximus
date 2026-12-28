@@ -19,7 +19,7 @@ from semafore.models import PythonModel
 from semafore.provider import ChatProvider, ChatRequest, ToolCall
 
 from . import messages as m
-from . import newer
+from . import newer, revisions
 from .checker import Checker
 from .guests import Guests
 from .joining import Part
@@ -30,9 +30,18 @@ from .runtime import Options, Runtime
 from .seeing import Frame
 from .session import LiveSession
 from .speech import SpeechSource
+from .thin.minds import Minds
+from .thin.reviewing import Reviewer
+from .thin.session import ThinSession
 from .traffic import Traffic
 
 log = logging.getLogger("maximus.app")
+
+Session = LiveSession | ThinSession
+#: Makes the reviewer of one session from the model of that session, so that its limits hold for both.
+Reviewers = Callable[[ActionModel], Reviewer]
+#: The same for its other ways to be asked.
+MindsOf = Callable[[ActionModel], Minds]
 
 INTENT = "maximus.intent"
 #: How long a lost connection can be continued, and how many are kept.
@@ -62,7 +71,7 @@ class _NoChat(ChatProvider):
 class _Connection:
     """One runtime session and the live session it carries."""
 
-    live: LiveSession
+    live: Session
     token: str | None = None
     tracks: dict[str, InOrder] = field(default_factory=dict)
     newest: dict[str, Newest] = field(default_factory=dict)
@@ -120,6 +129,8 @@ class MaximusAgent(sf.Agent):
     """The agent, and which sessions it serves. The door has to know both."""
 
     guests: Guests
+    #: What runs here, as ``maximus.ready`` and the log say it.
+    revisions: revisions.Revisions
     #: Whether a session has an open request, by its name at the runtime. For a host that counts that time.
     is_open: Callable[[str], bool]
 
@@ -136,15 +147,21 @@ class Connections:
         *,
         voice: Callable[[], bool],
         hosted: str | None = None,
+        told: dict[str, Any] | None = None,
+        thin: bool = False,
+        reviewer: Reviewers | None = None,
+        minds: MindsOf | None = None,
     ) -> None:
+        self._thin, self._reviewer, self._minds = thin, reviewer, minds
         self._voice, self._hosted = voice, hosted
+        self._told = told  #: ``revisions`` in ``maximus.ready``.
         self._guests = guests
         self._model = model
         self._checker = checker
         self._options = options
         self._traffic = Traffic()
         self._open: dict[str, _Connection] = {}
-        self._lost: dict[str, tuple[LiveSession, asyncio.TimerHandle]] = {}
+        self._lost: dict[str, tuple[Session, asyncio.TimerHandle]] = {}
         self.jobs: dict[str, Callable[..., Any]] = {}
 
     def is_open(self, session_id: str) -> bool:
@@ -152,8 +169,12 @@ class Connections:
         found = self._open.get(session_id)
         return found is not None and found.live.is_open
 
-    def _session(self, runtime: Runtime) -> LiveSession:
+    def _session(self, runtime: Runtime) -> Session:
         model = self._model.for_session() if isinstance(self._model, PerSession) else self._model
+        if self._thin:
+            reviewer = self._reviewer(model) if self._reviewer is not None else None
+            minds = self._minds(model) if self._minds is not None else None
+            return ThinSession(model, runtime, reviewer=reviewer, options=self._options, minds=minds)
         return LiveSession(
             model, runtime, checker=self._checker, options=self._options, traffic=self._traffic
         )
@@ -205,10 +226,13 @@ class Connections:
             earlier.reconnected(_SdkRuntime(ctx, self.jobs), hello)
         else:
             connection.live.adopt_epoch(hello.epoch)
+        if isinstance(connection.live, ThinSession):
+            connection.live.takes(untargeted_type=hello.untargeted_type)
         connection.token = secrets.token_urlsafe(24)
         ready = m.ready_message(
             connection.live.epoch, connection.token, earlier is not None,
-            voice=self._voice(), rate=newer.RATE, hosted=self._hosted,
+            voice=self._voice(), rate=newer.RATE, hosted=self._hosted, runtime=newer.runtime().told(),
+            revisions=self._told,
         )  # fmt: skip
         connection.live.runtime.publish(m.READY, ready)
         connection.voice = ready["voice"]
@@ -230,7 +254,7 @@ class Connections:
                 return name
         return None
 
-    def _take(self, token: str) -> LiveSession | None:
+    def _take(self, token: str) -> Session | None:
         if token in self._lost:
             live, timer = self._lost.pop(token)
             timer.cancel()
@@ -256,6 +280,7 @@ class Connections:
         connection.assembler.close()
         connection.live.disconnected()
         log.info("session ended: %s. %s", connection.live.speeds(), dict(connection.live.counters))
+        log.info("session waited: %s", connection.live.waits())
         if connection.token is None:
             return
         while len(self._lost) >= KEEP_SESSIONS:
@@ -280,7 +305,7 @@ def _control(connection: _Connection, version: int, value: Any) -> None:
 def _handlers(connection: _Connection) -> dict[str, Callable[[Any], None]]:
     """What to do with each message that must be handled in order, but for the controls."""
 
-    def live() -> LiveSession:
+    def live() -> Session:
         return connection.live  # a resumed session takes the place of a new one
 
     return {
@@ -291,11 +316,12 @@ def _handlers(connection: _Connection) -> dict[str, Callable[[Any], None]]:
         m.NAMES_TRACK: lambda v: live().controls(m.parse_names(v)),
         m.INSTRUCTIONS_TRACK: lambda v: live().instructions(m.parse_instructions(v)),
         m.SCREEN_INFO_TRACK: lambda v: live().screen_info(m.parse_screen(v)),
+        m.DETAIL_TRACK: lambda v: live().detail(m.parse_detail(v)),
     }
 
 
 #: Each message on these says something of its own, however late it comes.
-LATE_COUNTS = frozenset({m.RESULT_TRACK, m.TYPED_TRACK, m.NAMES_TRACK})
+LATE_COUNTS = frozenset({m.RESULT_TRACK, m.TYPED_TRACK, m.NAMES_TRACK, m.DETAIL_TRACK})
 
 
 def _in_order(connection: _Connection, track: str) -> InOrder | None:
@@ -317,16 +343,34 @@ def build_agent(
     speech: SpeechSource | None = None,
     options: Options | None = None,
     hosted: str | None = None,
+    served: revisions.Served | None = None,
+    check_served: revisions.Served | None = None,
+    thin: bool = False,
+    reviewer: Reviewers | None = None,
+    minds: MindsOf | None = None,
 ) -> MaximusAgent:
-    """The agent that ``semafore`` serves. ``hosted`` names the service that gets the pictures, if any."""
+    """The agent that ``semafore`` serves. ``hosted`` names the service that gets the pictures, if any.
+
+    ``served`` and ``check_served`` say who serves the two models, for whoever asks which revisions run.
+    ``thin`` takes the loop in ``thin/``, and ``reviewer`` makes what tells there whether it is finished.
+    ``minds`` makes what thinks there about a hard step, and says for whom words were.
+    """
     guests = Guests()
+    newer.runtime().tell()
+    running = revisions.here(
+        served or revisions.of_model(model),
+        (check_served or revisions.of_model(check_model)) if check_model is not None else None,
+        revisions.of_speech(speech),
+    )
+    running.tell()
     checker = Checker(check_model) if check_model is not None else None
     if speech is not None and not speech.live:
         # Without words while the person speaks, a long sentence must not be taken for a noise.
         options = replace(options or Options(), no_words=60.0)
     connections = Connections(
-        model, checker, options, guests, voice=lambda: speech is not None and speech.works, hosted=hosted
-    )
+        model, checker, options, guests, voice=lambda: speech is not None and speech.works, hosted=hosted,
+        told=running.told(), thin=thin, reviewer=reviewer, minds=minds,
+    )  # fmt: skip
 
     def heard(ctx: sf.Context, part: Part) -> None:
         try:
@@ -345,6 +389,7 @@ def build_agent(
     extra = {**newer.picture_options(), **(speech.options(heard, began) if speech is not None else {})}
     agent = MaximusAgent("maximus", PythonModel(_NoChat()), **extra)
     agent.guests = guests
+    agent.revisions = running
     agent.is_open = connections.is_open
 
     async def work(ctx: sf.TaskContext, turn: int) -> None:
@@ -422,7 +467,7 @@ def build_agent(
     return agent
 
 
-def _stop_now(live: LiveSession, value: Any) -> None:
+def _stop_now(live: Session, value: Any) -> None:
     """Stop does not wait for its place in the order. Its ``epoch`` makes a second look harmless."""
     control = m.parse_control(value)
     if control.event == "stop":
@@ -437,5 +482,5 @@ def _safely(connection: _Connection, handle: Callable[[Any], None], change: sf.C
         log.warning("refused %s: %s", change.key, bad)
 
 
-def _point(live: LiveSession, value: Any) -> None:
+def _point(live: Session, value: Any) -> None:
     live.pointer(m.parse_pointer(value))

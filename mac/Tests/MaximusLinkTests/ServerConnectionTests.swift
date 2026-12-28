@@ -99,9 +99,18 @@ import Testing
     var waiting: [() -> Void] = []
     var count: Int { orders.count }
     private(set) var orders: [PictureOrder] = []
+    /// So many of the next areas hold only the part that matters first.
+    var partial = 0
+    /// What the next pictures are made of, for a server that takes no areas.
+    var stills: [Data] = []
     func encode(_ image: CGImage, _ order: PictureOrder, reply: @escaping @MainActor (EncodedPicture?) -> Void) {
         orders.append(order)
-        let result = fails ? nil : Self.make(image, order)
+        var result = fails ? nil : Self.make(image, order)
+        if result != nil, !order.isFollowed, !stills.isEmpty { result = EncodedPicture(.still(stills.removeFirst())) }
+        if let made = result, case .areas = made.content, partial > 0 {
+            partial -= 1
+            result = EncodedPicture(made.content, basis: made.basis, isPartial: true)
+        }
         if isSlow { waiting.append { reply(result) } } else { reply(result) }
     }
     private static func make(_ image: CGImage, _ order: PictureOrder) -> EncodedPicture {

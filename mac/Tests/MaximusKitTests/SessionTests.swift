@@ -25,8 +25,16 @@ import Testing
         sent.append((track, payload))
         onSend?(payload)
     }
+    var details: [CapturedDetail] = []
+    func send(_ detail: CapturedDetail) { details.append(detail) }
+    /// The moments from which a fresh picture was wished for.
+    var fresh: [UInt64] = []
+    func fresh(from ms: UInt64) { fresh.append(ms) }
+    /// What mattered most in each picture.
+    var focuses: [[ScreenPart]] = []
     func send(_ frame: CapturedFrame) {
         pictures += 1
+        focuses.append(frame.focus)
         if frame.isLate { late.append(frame.number) }
     }
     func send(samples: [Float]) { self.samples += samples.count }
@@ -229,9 +237,9 @@ private let extremes: [Double] = [
         for _ in 0..<30 { rig.microphone.hear([Float](repeating: 0, count: 1600)) }
         rig.microphone.hear(FakeMicrophone.hum(16_000))
         rig.server.onEvent?(.connection(up: true))
-        #expect(rig.server.samples == 16_000 + EarlyWords.before, "not the silence before them")
+        #expect(rig.server.samples == 16_000 + SoundBefore.sent, "not the silence before them")
         rig.microphone.hear(FakeMicrophone.hum(1600))
-        #expect(rig.server.samples == 17_600 + EarlyWords.before)
+        #expect(rig.server.samples == 17_600 + SoundBefore.sent)
     }
 
     @Test(arguments: ["stop", "mute", "password", "another microphone", "failed core", "not used", "locked"]) func nothingIsKeptThatWasTakenBack(_ what: String) {
@@ -691,7 +699,7 @@ private let extremes: [Double] = [
 
     @Test func anUnreachableServerIsSaidOnTheBar() {
         let rig = Rig()
-        #expect(rig.session.words.headline == "Ask or show me...")
+        #expect(rig.session.words.headline == "Ask Maximus…")
         rig.server.task()
         rig.clock.advance(by: 80_000)
         #expect(rig.session.words.headline.hasPrefix("Maximus cannot reach its server"))
@@ -714,17 +722,18 @@ private let extremes: [Double] = [
         #expect(rig.session.words.headline == "That did not get through. Please ask again" && rig.session.reply.isEmpty)
     }
 
+    /// The bar says a short answer itself, until the person puts it away or asks for something else.
     @Test func anOldAnswerIsNotTheBarsHeadline() {
         let rig = Rig()
         rig.server.task()
         rig.server.onEvent?(.say(["v": 1, "epoch": 1, "task": "t", "text": "Bookings rose"]))
         rig.server.task(state: "done")
-        #expect(rig.session.reply == "Bookings rose" && rig.session.words.headline == "Ask or show me...")
+        #expect(rig.session.reply == "Bookings rose" && rig.session.words.headline == "Bookings rose")
         rig.session.clearReply()
-        #expect(rig.session.words.headline == "Ask or show me...")
+        #expect(rig.session.words.headline == "Ask Maximus…")
         rig.session.setMicrophone(on: true)
         rig.server.onEvent?(.speech(.started, text: ""))
-        #expect(rig.session.words.headline == "Go ahead, I'm listening")
+        #expect(rig.session.words.headline == "Ask Maximus…" && rig.session.words.state == "Listening")
     }
 
     @Test func aFailedCoreIsNotConnected() {

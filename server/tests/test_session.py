@@ -33,7 +33,7 @@ def test_a_step_starts_before_the_sentence_ends():
     assert s.actions[0]["from_partial"] is True
     assert s.labels == ["Bar"]
     assert s.states[:2] == [("listening", 1), ("working", 1)]
-    assert s.of(m.TASK)[1]["title"] == "turn this"
+    assert s.of(m.TASK)[1]["title"] == "turn this into a bar"
     assert s.states[-1] == ("done", 1)
     assert s.said == ["It is a bar chart now."]
 
@@ -210,7 +210,7 @@ def test_side_talk_during_work_does_not_disturb_it():
         await s.say("make a bar chart with a title")
         await s.say("yeah the blue ones", utterance="u2")
 
-    s = play(scene, [BAR, "ignore", 'click 1 1 tab "Title"\ndone'])
+    s = play(scene, [BAR, "ignore", 'mode do\nclick 1 1 tab "Title"\ndone'])
     assert s.labels == ["Bar", "Title"]
     assert s.states[-1] == ("done", 1)
 
@@ -282,8 +282,9 @@ def test_what_the_model_wrote_down_outlives_the_pictures():
     async def scene(s):
         await s.say("put the price of the lamp into the form")
 
-    steps = [f'click {n} {n} button "B{n}"\n' for n in range(1, 41)]
-    s = play(scene, ['remember "lamp 48.35"\n' + steps[0], *steps[1:], "done"], seconds=90)
+    steps = [f'click {n} {n} button "B{n}"\n' for n in range(1, 61)]
+    s = play(scene, ['remember "lamp 48.35"\n' + steps[0], *steps[1:], "done"], seconds=130,
+             options=Options(max_alone=100))  # fmt: skip
     last = s.model.asked[-1].messages[1].text
     assert 'only as something to read: "lamp 48.35"' in last
     assert "a1: click" not in last  # that is long ago

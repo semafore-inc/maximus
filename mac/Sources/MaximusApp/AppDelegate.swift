@@ -2,6 +2,7 @@ import AppKit
 import MaximusHearing
 import MaximusKit
 import MaximusLink
+import MaximusServer
 import MaximusSetup
 import MaximusSignIn
 import MaximusSystem
@@ -32,7 +33,7 @@ import SwiftUI
             showSettings: { [weak self] in self?.openSettings() }))
 
     override init() {
-        let keyboard = KeyboardKeeper()
+        let keyboard = KeyboardKeeper(front: .real())
         self.keyboard = keyboard
         Updates.takeSignIns()
         let (download, recogniser) = (HearingDownload(), LocalHearing())
@@ -42,7 +43,7 @@ import SwiftUI
         let model = AppModel(
             store: SavedSettings(), permissions: SystemPermissions(), clock: SystemClock(), canConnect: Self.canConnect, tokens: KeychainTokens(),
             account: HostedService.shipped().map { Account(service: $0, keys: KeychainKeys(for: $0), page: SystemPage()) },
-            ownApp: OwnApp(keys: KeychainAppKeys(), former: SavedFormerKeys()), hearing: download, isAway: !Away.now.isEmpty
+            local: LocalServer(), hearing: download, isAway: !Away.now.isEmpty
         ) { wish in
             let hosted = wish.hosted.flatMap { Self.link(through: $0, wish.settings) }
             let live = Live(
@@ -50,27 +51,35 @@ import SwiftUI
                 server: hosted.map { ($0, wish.settings.destination.name) }
                     ?? wish.server.flatMap { server in Self.link(to: server).map { ($0, server.place.words) } },
                 hearing: wish.heardHere == .everything ? recogniser : nil, heardHere: wish.heardHere)
-            return LiveComputer(session: live.session, tryOut: live.tryOut, start: live.start, end: live.end, hide: live.hide, stay: { hosted?.stay(isLive: $0) })
+            return LiveComputer(session: live.session, tryOut: live.tryOut, start: live.start, end: live.end, hide: live.hide, stay: { (hosted as? UseLink)?.stay(isLive: $0) })
         }
         self.model = model
+        let info = Bundle.main.infoDictionary ?? [:]
+        model.build = BuildRevisions(info: info, core: CoreRevision.said, client: Self.client(info))
         hearing = HearingKeeper(recogniser, files: download) { model.settings.finishedSetup && model.settings.microphoneOn }
         super.init()
     }
 
     #if HAS_CLIENT
         private static let canConnect = true
+        private static func client(_ info: [String: Any]) -> BuildRevisions.Client {
+            .built(protocolVersion: ServerConnection.clientProtocol, revision: BuildRevisions.clientRevision(in: info))
+        }
         private static func link(to server: ServerAccess) -> (any ServerLink)? {
             ServerConnection.semafore(to: server.place, token: server.token, clock: SystemClock())
         }
-        private static func link(through entry: any ServerEntry, _ settings: AppSettings) -> UseLink? {
+        private static func link(through entry: any ServerEntry, _ settings: AppSettings) -> (any ServerLink)? {
+            // The one in this app costs nothing while nobody uses it.
+            guard !entry.isOnThisMac else { return ServerConnection.semafore(through: entry, clock: SystemClock()) }
             // Nothing is sent during a pause, so there is nothing to stay connected for.
             let staying = Staying(isLive: settings.isLive && !settings.screenPaused, quietMs: UInt64(max(0, settings.stayConnectedMs)))
             return UseLink(ServerConnection.semafore(through: entry, clock: SystemClock()), entry: entry, staying: staying, clock: SystemClock())
         }
     #else
         private static let canConnect = false
+        private static func client(_ info: [String: Any]) -> BuildRevisions.Client { .none }
         private static func link(to server: ServerAccess) -> (any ServerLink)? { nil }
-        private static func link(through entry: any ServerEntry, _ settings: AppSettings) -> UseLink? { nil }
+        private static func link(through entry: any ServerEntry, _ settings: AppSettings) -> (any ServerLink)? { nil }
     #endif
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -120,7 +129,7 @@ import SwiftUI
             // A question brings the bar back, but never takes the keyboard from what the person is typing.
             if isAsking, !hadApproval, model.isMinimised { model.isMinimised = false }
             hadApproval = isAsking
-            _ = (model.settings.corner, model.settings.textSize, model.session.reply, model.session.problem, model.notice, model.missing, model.session.drawings.count)
+            _ = (model.settings.corner, model.settings.textSize, model.session.reply, model.session.problem, model.missing, model.session.drawings.count)
             if model.isMinimised, !model.needsStrip { bar?.hide() } else { bar?.show(takingKeyboard: false) }
             _ = (model.fieldRequests, model.reviewRequests)
         } onChange: { [weak self] in

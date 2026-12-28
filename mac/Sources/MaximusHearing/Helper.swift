@@ -1,4 +1,5 @@
 import Foundation
+import MaximusChild
 
 /// Keeps the recogniser running beside the app, and starts it again if it ends or hangs.
 @MainActor final class Helper {
@@ -21,7 +22,10 @@ import Foundation
     }
 
     /// How many sentences in a row may stay without an answer before it is started again, which takes about 1 s.
-    static let mostStuck = 2
+    nonisolated static let mostStuck = 2
+
+    /// How long a program may leave a new connection waiting. One that is busy still takes it at once.
+    static let taking = Duration.milliseconds(500)
 
     private(set) var door: Door?
     private var stuck = 0
@@ -32,6 +36,11 @@ import Foundation
     var onNotGenuine: (() -> Void)?
     /// The files could not be read, twice in a row, so nobody knows whether they are the published ones. Nothing was started.
     var onUnreadable: (() -> Void)?
+    /// It can be used from now on. Comes after each start.
+    var onOpen: (() -> Void)?
+    /// The name under which the program looks for its key.
+    private let keyName: String
+    private let mostStuck: Int
     private let command: @Sendable (UInt16) -> [String]
     private let compare: @Sendable () throws -> Look?
     private let timing: Timing
@@ -39,8 +48,12 @@ import Foundation
     private var keeping: Task<Void, Never>?
     private var child: ChildProgram?
 
-    init(command: @escaping @Sendable (UInt16) -> [String], compare: @escaping @Sendable () throws -> Look?, timing: Timing = Timing(), web: URLSession) {
+    init(
+        command: @escaping @Sendable (UInt16) -> [String], compare: @escaping @Sendable () throws -> Look?, timing: Timing = Timing(), web: URLSession,
+        keyName: String = "NEMO_SPEECH_HTTP_API_KEY", mostStuck: Int = Helper.mostStuck
+    ) {
         (self.command, self.compare, self.timing, self.web) = (command, compare, timing, web)
+        (self.keyName, self.mostStuck) = (keyName, mostStuck)
     }
 
     func start() {
@@ -72,11 +85,22 @@ import Foundation
         return false
     }
 
+    /// The same for a connection on which nothing was said yet. macOS opens it before the program takes it, which is a moment later.
+    func holdsSoon(_ door: Door, from port: UInt16) async -> Bool {
+        let latest = ContinuousClock.now + Self.taking
+        while door == self.door, let child, !Task.isCancelled, ContinuousClock.now < latest {
+            if child.holds(door.port, from: port) { return true }
+            try? await Task.sleep(for: .milliseconds(2))
+        }
+        // Nobody else took it if the one who asked has gone.
+        return !Task.isCancelled && holds(door, from: port)
+    }
+
     /// The program behind this door has finished a sentence, or has left it without an answer for too long.
     func judge(_ door: Door, isStuck: Bool) {
         guard door == self.door else { return }  // that one is gone already
         stuck = isStuck ? stuck + 1 : 0
-        if stuck >= Self.mostStuck { giveUp() }
+        if stuck >= mostStuck { giveUp() }
     }
 
     /// Ends the program that runs, and `start` goes on with the next one. One that hangs is killed after 2 s.
@@ -92,7 +116,7 @@ import Foundation
         guard let port = ChildProgram.freePort() else { return .zero }
         let door = Door(port: port, key: (0..<4).map { _ in String(UInt64.random(in: .min ... .max), radix: 36) }.joined())
         var environment = ProcessInfo.processInfo.environment.filter { ["HOME", "LANG", "PATH", "TMPDIR", "USER"].contains($0.key) }
-        environment["NEMO_SPEECH_HTTP_API_KEY"] = door.key
+        environment[keyName] = door.key
         guard let child = ChildProgram(command(port), environment: environment) else { return .zero }
         self.child = child
         let waiting = Task { await opens(door, child, look) }
@@ -102,7 +126,12 @@ import Foundation
         }
         let isOpen = await waiting.value
         let opened = ContinuousClock.now
-        if isOpen, !Task.isCancelled { (self.door, stuck) = (door, 0) } else { child.close() }
+        if isOpen, !Task.isCancelled {
+            (self.door, stuck) = (door, 0)
+            onOpen?()
+        } else {
+            child.close()
+        }
         await ended.value
         if self.child === child { (self.child, self.door) = (nil, nil) }
         return isOpen ? opened.duration(to: .now) : .zero

@@ -1,0 +1,42 @@
+# A first comparison, as a suggestion. Nothing here was measured. Copy it, set the prices that the service
+# shows today, and see README.md in this folder. Paths are relative to where you run the command: server/.
+#
+# Each model's file in deploy/models says how it was asked when it was tried at the hosted service
+# (its name there, the provider and how much it thinks). Leave model, providers and thinking out to use that.
+
+[[model]]
+name = "qwen4-35b"                       # the fastest of the candidates, and it can answer without thinking
+provider = "openrouter"
+file = "deploy/models/qwen4-35b-fp8.json"
+# usd_per_m_input = 0.00                 # set these three for an estimate in USD before anything is sent
+# usd_per_m_cached = 0.00
+# usd_per_m_output = 0.00
+
+[[model]]
+name = "deepseek-v4.1-flash"             # the best published result with a live screen
+provider = "openrouter"
+file = "deploy/models/deepseek-v4.1-flash-1214.json"
+
+[[model]]
+name = "inkling-2-small"                 # between the two in speed. It always thinks a little
+provider = "openrouter"
+file = "deploy/models/inkling-2-small.json"
+
+# A model server of your own, such as one that runs a model trained for computer use (Holo4). On this
+# computer it needs no --yes-spend. Anywhere else it counts as hosted.
+# [[model]]
+# name = "holo4-35b"
+# provider = "vllm"
+# model = "Hcompany/Holo4-35B-A3B-FP8"
+# url = "http://127.0.0.1:8000/v1"
+# file = "deploy/models/holo4-35b-fp8.json"
+
+[[pair]]
+fast = "qwen4-35b"
+deep = "deepseek-v4.1-flash"
+rule = "unsure"
+
+[[pair]]
+fast = "qwen4-35b"
+deep = "deepseek-v4.1-flash"
+rule = "wrong"                           # the most that any rule could reach with these two

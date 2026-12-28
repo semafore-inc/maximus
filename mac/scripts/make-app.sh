@@ -16,12 +16,14 @@ if [ ! -f .core/libmaximus_core.a ]; then
   echo "The Rust safety core is missing. Run scripts/build-core.sh first." >&2
   exit 1
 fi
+scripts/build-server.sh
 swift build -c release --product Maximus -Xlinker -rpath -Xlinker @executable_path/../Frameworks
 scripts/assemble.sh "$(swift build -c release --show-bin-path)/Maximus" dist
 if [ -n "$*" ] || [ -d "$local_keys" ]; then
   sign_for_this_mac dist/Maximus.app
   echo "Made dist/Maximus.app. macOS keeps its permissions after the next build."
 else
+  # The parts of the server keep the signatures that they came with.
   codesign --force --sign - dist/Maximus.app/Contents/Frameworks/Sparkle.framework
   codesign --force --sign - dist/Maximus.app
   echo "Made dist/Maximus.app. After the next build, macOS asks for its permissions again. This keeps them:"

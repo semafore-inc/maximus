@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from maximus_server import messages as m
+from maximus_server.controls import Control
 from maximus_server.lines import parse_line
 from maximus_server.seeing import Area, Frame
 from maximus_server.session import LiveSession
@@ -16,6 +17,8 @@ from .conditions import Conditions, Draws, Spread
 from .requests import Request, Step
 
 CLOCK = (960, 0, 30, 10)  #: Where a clock stands in the menu bar.
+#: How a request can end. ``ignored`` is no such state: it is only about the words that it answers.
+ENDS = ("done", "failed", "asking")
 APART_S = 1e-6  #: Two timers for the same moment may run in any order.
 
 
@@ -49,6 +52,8 @@ class Computer:
     after: dict[str, int] = field(default_factory=dict)  #: How far the request was after a step.
     dropped_at: list[float] = field(default_factory=list)  #: When the server had the device drop its steps.
     ended: str = ""
+    controls: tuple[Control, ...] = ()  #: What it lists with each picture, if it sends names at all.
+    ended_at: float = 0.0  #: When the server said so.
     news: asyncio.Event = field(default_factory=asyncio.Event)
     speaking: bool = False
     _look: Look = field(default_factory=Look)
@@ -56,6 +61,7 @@ class Computer:
     _place: tuple[int, int, int, int] = (0, 0, 1000, 1000)
     _queue: tuple[dict[str, Any], ...] = ()
     _rev: int = 0
+    _open: frozenset[int] = frozenset()  #: The numbers of what was said and has not been settled.
     _busy: bool = False
     _came: dict[str, float] = field(default_factory=dict)  #: When each step came.
     _voice: tuple[int, float] = (0, float("-inf"))  #: The number of the newest words, and when they began.
@@ -92,23 +98,48 @@ class Computer:
 
     def _take(self, topic: str, data: dict[str, Any]) -> None:
         if topic == m.TASK:
-            self.ended = data["state"] if data["state"] in ("done", "failed", "asking", "ignored") else ""
-            if data["rev"] > self._rev or self.ended:
-                self._rev = max(self._rev, data["rev"])
-                self._drop()
+            self._hear_state(data)
         elif topic == m.ACTION and data["kind"] in m.INPUT_KINDS:
             self._queue = (*self._queue, data)
             self._came[data["id"]] = _now()
             self._next()
         self.news.set()
 
-    def _drop(self) -> None:
-        self.dropped_at.append(asyncio.get_running_loop().time())
-        waiting, self._queue, self._until = self._queue, (), 0.0
-        if self._doing is not None:
-            self._doing.cancel()
-        self._doing, self._busy = None, False
-        for data in waiting:
+    def _hear_state(self, data: dict[str, Any]) -> None:
+        if data["state"] == "ignored":
+            self._ignore(data["ask"])
+            return
+        self.ended = data["state"] if data["state"] in ENDS else ""
+        if self.ended:
+            self.ended_at = _now()
+            self._open = frozenset(ask for ask in self._open if ask > data["ask"])
+        if data["rev"] > self._rev or self.ended:
+            self._rev = max(self._rev, data["rev"])
+            self.dropped_at.append(_now())
+            self._drop(self._queue)
+
+    def _ignore(self, ask: int) -> None:
+        """Those words were not for us. That settles nothing but their own number, and stops no older step.
+
+        It is the end only if nothing else was said that the server still has to answer.
+        """
+        self._open -= {ask}
+        if not (self._open or self.ended):
+            self.ended, self.ended_at = "ignored", _now()
+        if ask >= self._voice[0]:
+            self._voice = (ask, float("-inf"))  # what waited because of them goes on at once
+        self._drop(tuple(one for one in self._queue if one["ask"] == ask))
+        self._next()
+
+    def _drop(self, steps: tuple[dict[str, Any], ...]) -> None:
+        if not steps:
+            return
+        if self._queue[0] in steps:  # the only one that may be under way
+            if self._doing is not None:
+                self._doing.cancel()
+            self._doing, self._busy, self._until = None, False, 0.0
+        self._queue = tuple(one for one in self._queue if one not in steps)
+        for data in steps:
             self._answer(data, "cancelled")
 
     def _answer(self, data: dict[str, Any], status: str) -> None:
@@ -156,6 +187,7 @@ class Computer:
     def hears_voice(self, number: int) -> None:
         """The person begins to say something new."""
         self.speaking, self._voice = True, (number, _now())
+        self._open |= {number}
 
     def _all(self) -> tuple[Step, ...]:
         wrong = (self.request.wrong,) if self.request.wrong is not None else ()
@@ -233,6 +265,8 @@ class Computer:
         data = repr(self._look).encode()
         frame = Frame(number, int(now * 1000), 1, "image/png", data, self._changes)
         self.tell(lambda session: session.picture(frame))
+        if self.controls:
+            self.tell(lambda session: session.controls(m.Names(session.epoch, number, self.controls)))
 
 
 def _now() -> float:

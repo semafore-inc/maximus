@@ -14,7 +14,7 @@ use crate::text::shortened;
 const MAX_TITLE: usize = 200;
 const MAX_REPLY: usize = 2_000;
 
-const EVENTS: [&str; 22] = [
+const EVENTS: [&str; 23] = [
     "stop",
     "escape",
     "user_input",
@@ -33,6 +33,7 @@ const EVENTS: [&str; 22] = [
     "screen",
     "settings",
     "typed",
+    "simple",
     "pointer",
     "clear_memory",
     "ready",
@@ -54,6 +55,11 @@ impl Core {
         if name != "connection" {
             // What ran out of time before this event is over, even if the tick for it is late.
             self.expire();
+        }
+        let begins = event.get("state").and_then(Value::as_str) == Some("started");
+        if matches!(name, "user_input" | "resume" | "typed" | "simple") || (name == "speech" && begins) {
+            // Its own step would have to wait now.
+            self.give_here_away();
         }
         match name {
             "stop" => self.stop(),
@@ -81,6 +87,7 @@ impl Core {
                 self.wishes.change(given, self.now);
             }
             "typed" => self.typed(event.get("text").and_then(Value::as_str).unwrap_or_default()),
+            "simple" => self.simple(event),
             "pointer" => self.pointer = pointer(event, self.now),
             "clear_memory" => {
                 self.pointer = None;
@@ -96,6 +103,7 @@ impl Core {
 
     fn stop(&mut self) {
         self.out.insert(0, effect::release_all());
+        self.forget_here();
         if let Some(running) = self.running.take() {
             self.remember_uncertain(running.likeness);
             self.settle_with(&running.action.id, Ending::Unknown, "stopped", &running.known);
@@ -125,7 +133,7 @@ impl Core {
     }
 
     /// Something new was asked for, so the server may propose steps. The request that was open before stays open.
-    fn before_asking(&mut self, on_purpose: bool) {
+    pub(super) fn before_asking(&mut self, on_purpose: bool) {
         self.note_silence();
         // Words do not hide that the server went silent. They have no part in the silence if they show no screen.
         let shows_none = self.unreachable && !self.shows_screen();
@@ -146,7 +154,7 @@ impl Core {
         }
     }
 
-    fn typed(&mut self, text: &str) {
+    pub(super) fn typed(&mut self, text: &str) {
         if text.trim().is_empty() {
             return;
         }
@@ -261,6 +269,7 @@ impl Core {
         }
         self.live.meet(message);
         self.names_of_controls.meet(message);
+        self.takes_here = message.get("local") == Some(&Value::Bool(true));
         self.told_view = None;
         if message.get("resumed") == Some(&Value::Bool(true)) {
             return;
@@ -275,6 +284,7 @@ impl Core {
 
     fn lose_connection(&mut self) {
         self.online = false;
+        self.takes_here = false;
         self.asks.disconnect(self.now);
         self.drop_work("connection_lost");
         // Told on the next connection. If the person is still busy then, a new takeover follows.
@@ -379,7 +389,7 @@ impl Core {
 
     /// The person still wants what this message is about, so it counts, and it shows that the server is there.
     fn is_wanted(&mut self, ask: Option<u64>) -> bool {
-        let wanted = self.asks.is_unsettled(ask);
+        let wanted = self.asks.is_unsettled(ask) && !self.is_for_here(ask);
         if wanted {
             self.silent_ms = 0;
             self.unreachable = false;
@@ -401,7 +411,8 @@ impl Core {
             return;
         };
         let is_known = ["listening", "working", "asking", "done", "failed", "ignored"].contains(&state);
-        if !is_known || !self.is_current(message) {
+        if !is_known || !self.is_current(message) || self.is_for_here(Some(ask)) {
+            // Also what the device does by itself is none of the server's, whatever task it names.
             return;
         }
         if !self.is_wanted(Some(ask)) {
@@ -474,7 +485,9 @@ impl Core {
             task.state = TaskState::Finished;
         }
         // Also those of words that are spared now, because the person is still saying them.
-        self.drop_steps(|asks, action| asks.is_covered(action.ask, ask), "task_finished");
+        // Not the device's own step, which the server neither began nor knows.
+        let here = self.here.as_ref().map(|here| here.ask);
+        self.drop_steps(|asks, action| action.ask != here && asks.is_covered(action.ask, ask), "task_finished");
         self.asks.finish(ask);
     }
 
@@ -576,7 +589,7 @@ impl Core {
         if action.epoch != self.epoch {
             return Some((Ending::Stale, "old_epoch"));
         }
-        if !self.asks.is_open() {
+        if !self.asks.is_open() || self.is_for_here(action.ask) {
             return Some((Ending::Stale, "no_request"));
         }
         if !self.asks.is_unsettled(action.ask) {
@@ -679,7 +692,7 @@ impl Core {
 
     fn performed(&mut self, event: &Value) {
         let id = event.get("id").and_then(Value::as_str);
-        let Some(running) = self.running.take_if(|r| Some(r.action.id.as_str()) == id) else { return };
+        let Some(mut running) = self.running.take_if(|r| Some(r.action.id.as_str()) == id) else { return };
         let partly = event.get("partial").is_some_and(|v| v != &Value::Bool(false) && !v.is_null());
         let ending = match event.get("ok") {
             _ if partly => Ending::Unknown,
@@ -693,6 +706,32 @@ impl Core {
         }
         let reason = shortened(event.get("reason").and_then(Value::as_str).unwrap_or_default(), MAX_TITLE);
         let frame = event.get("frame").and_then(Value::as_u64);
+        // Allow only counts and flags from the device, never arbitrary screen text.
+        if ending == Ending::Done
+            && let Some(now) = event.get("now").and_then(Value::as_object)
+        {
+            let mut facts = serde_json::Map::new();
+            for key in ["changed", "focus_moved", "front", "scrolled"] {
+                if let Some(value) = now.get(key).and_then(Value::as_bool) {
+                    facts.insert(key.to_owned(), Value::Bool(value));
+                }
+            }
+            if let Some(pair) = now.get("text").and_then(Value::as_array)
+                && pair.len() == 2
+                && pair.iter().all(|v| v.as_u64().is_some())
+            {
+                facts.insert("text".to_owned(), Value::Array(pair.clone()));
+            }
+            if let Some(pair) = now.get("state").and_then(Value::as_array)
+                && pair.len() == 2
+                && pair.iter().all(|v| matches!(v.as_str(), Some("on" | "off" | "mixed")))
+            {
+                facts.insert("state".to_owned(), Value::Array(pair.clone()));
+            }
+            if !facts.is_empty() {
+                running.known.facts = Some(Value::Object(facts));
+            }
+        }
         self.finish_running(running, ending, &reason, frame);
     }
 }

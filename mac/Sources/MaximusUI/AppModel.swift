@@ -35,7 +35,7 @@ public struct LiveWish: Sendable {
     public let settings: AppSettings
     /// Nothing if no server is chosen, or if this build has no connection to one.
     public let server: ServerAccess?
-    /// In place of `server` where each connection wants a new grant: at the hosted Maximus, and at the person's own app.
+    /// In place of `server` where each connection wants a new grant: at the hosted Maximus, and at the server in this app.
     public var hosted: (any ServerEntry)? = nil
     /// Who turns speech into text. No sound may go to the server where `keepsSound` says so.
     public var heardHere = HeardHere.never
@@ -61,7 +61,10 @@ extension LiveWish {
                 session.getReady()
                 questionBefore = session.isRead ? session.approval : nil
             }
-            if oldValue != fieldText { session.personTyped() }
+            if oldValue != fieldText {
+                session.personTyped()
+                session.draft(isEmpty: fieldText.isEmpty)
+            }
         }
     }
     /// The question that could be read when the person began to type.
@@ -93,11 +96,15 @@ extension LiveWish {
     @ObservationIgnored private let makeLive: (LiveWish) -> LiveComputer
     /// Whether this build can connect to a server at all.
     @ObservationIgnored public let canConnect: Bool
+    /// What this copy is made of. The app says it once at its start. Until then, only whether it has the client.
+    public var build: BuildRevisions
+    /// Every revision that is in play, for the About section of the settings.
+    public var about: About { About(build: build, server: session.serverRevisions) }
     @ObservationIgnored private let tokens: any TokenStoring
     /// The sign-in at the hosted Maximus. Nothing if this build has none to offer.
     @ObservationIgnored public let account: Account?
-    /// The person's own app at Semafore, for them alone. Nothing if this build cannot connect to it.
-    @ObservationIgnored public let ownApp: OwnApp?
+    /// The server in this app. Nothing if this build has none.
+    @ObservationIgnored public let local: (any LocalServing)?
     /// What speech needs on this Mac, for setup and Settings together. Nothing if this build cannot load it.
     @ObservationIgnored public let hearing: (any HearingFilesLoading)?
     /// Who turns speech into text in the present session, and so what leaves this Mac. Setup and Settings say it. It follows
@@ -117,22 +124,23 @@ extension LiveWish {
     ///   - waitsForBar: no picture is sent before a bar is there to say so. Only without one does a test turn this off.
     public init(
         store: any SettingsStoring, permissions: any PermissionAsking, clock: any SessionClock, canConnect: Bool = false,
-        tokens: any TokenStoring = MemoryTokens(), account: Account? = nil, ownApp: OwnApp? = nil,
+        tokens: any TokenStoring = MemoryTokens(), account: Account? = nil, local: (any LocalServing)? = nil,
         hearing: (any HearingFilesLoading)? = nil, isAway: Bool = false, waitsForBar: Bool = true,
         makeLive: @escaping (LiveWish) -> LiveComputer
     ) {
         let settings = store.load()
         // Without a connection there is nothing to sign in for.
-        let (account, ownApp) = canConnect ? (account, ownApp) : (nil, nil)
-        let choice = ChosenServer(settings.destination, canConnect: canConnect, account: account, ownApp: ownApp)
+        let account = canConnect ? account : nil
+        let choice = ChosenServer(settings.destination, canConnect: canConnect, account: account, local: local)
         let (wish, problem) = choice.wish(settings, canSee: permissions.state(.screen) == .allowed, tokens)
         self.store = store
         self.permissions = permissions
         self.clock = clock
         self.canConnect = canConnect
+        build = BuildRevisions(version: nil, commit: nil, core: nil, client: canConnect ? .built(protocolVersion: nil, revision: nil) : .none)
         self.tokens = tokens
         self.account = account
-        self.ownApp = ownApp
+        self.local = local
         self.hearing = hearing
         self.makeLive = makeLive
         self.settings = settings
@@ -143,7 +151,7 @@ extension LiveWish {
         let live = makeLive(wish.hearing(here))
         (self.live, session, heardHere) = (live, live.session, here)
         self.account?.onChange = { [weak self] in if self?.isHosted == true { self?.rebuild() } }
-        self.ownApp?.onChange = { [weak self] in if self?.isOwnApp == true { self?.rebuild() } }
+        runLocal()
         begin()
         followHearing()
         // Whoever used only the made-up window of an older version has none yet.
@@ -252,6 +260,7 @@ extension LiveWish {
 
     private func lack(forVoice: Bool = false) -> Missing? {
         guard usesServer else { return canConnect ? .server : .connection }
+        if isLocal, local?.state == .needsKey { return .key }
         let needed: [Permission] = forVoice ? [.screen, .microphone] : [.screen]
         if let permission = needed.first(where: { permissions.state($0) != .allowed }) {
             return .permission(permission, wasAllowed: wasAllowed(permission))
@@ -291,7 +300,7 @@ extension LiveWish {
     public func fixMissing() {
         switch missing {
         case .permission(let permission, _): onOpenPermission(permission)
-        case .server, .connection: onOpenSettings()
+        case .server, .connection, .key: onOpenSettings()
         case .paused:
             let hasTyped = Session.isForServer(fieldText)
             pauseScreen(false)
@@ -325,28 +334,23 @@ extension LiveWish {
 
     // MARK: The server
 
-    private var choice: ChosenServer { ChosenServer(settings.destination, canConnect: canConnect, account: account, ownApp: ownApp) }
+    private var choice: ChosenServer { ChosenServer(settings.destination, canConnect: canConnect, account: account, local: local) }
     /// Where requests go. Nothing if they go nowhere.
     public var server: ServerPlace? { choice.server }
 
     /// Whether requests go to the hosted Maximus.
     public var isHosted: Bool { account != nil && settings.destination == .semafore }
-    /// Whether requests go to the person's own app at Semafore.
-    public var isOwnApp: Bool { ownApp != nil && settings.destination == .ownApp }
-    /// The sign-in service takes its place, so it is not offered beside it. Who has a key can go on, or remove it.
-    public var offersOwnApp: Bool { ownApp != nil && (account == nil || settings.destination == .ownApp || ownApp?.about != nil || ownApp?.former.isEmpty == false) }
     private var entry: (any ServerEntry)? { choice.entry }
     public var usesServer: Bool { choice.isOne }
     /// How the bar and Settings call the place that the screen goes to.
     public var serverName: String? { entry != nil ? settings.destination.name : server?.words }
-    /// Something that the person should know in time, although all goes well.
-    public var notice: String? { isOwnApp ? ownApp?.notice : nil }
 
     /// Chooses anything that needs no address.
     public func choose(_ destination: Destination) {
         serverProblem = nil
         guard destination != settings.destination else { return }
         change { $0.destination = destination }
+        runLocal()
         rebuild()
     }
 
@@ -358,12 +362,56 @@ extension LiveWish {
             if !token.isEmpty { try tokens.save(ServerToken(token), for: place) }
             serverProblem = nil
             change { $0.destination = .server(address: address.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            runLocal()
             rebuild()
             return true
         } catch {
             serverProblem = Self.words(for: error)
             return false
         }
+    }
+
+    // MARK: The server in this app
+
+    /// Whether requests go to the server in this app.
+    public var isLocal: Bool { local != nil && settings.destination == .thisMac }
+
+    /// Only for those who use it. Otherwise nothing of it runs.
+    private func runLocal() {
+        local?.run(canConnect && isLocal ? LocalWish(model: settings.model, usdPerDay: settings.usdPerDay) : nil)
+    }
+
+    /// Checks the model and its key, saves both, and has the server in this app start with them.
+    /// - Returns: what is wrong, in words for the person. Then nothing has changed.
+    public func use(_ draft: ModelDraft) -> String? {
+        guard let local else { return LocalState.noServerWords }
+        do {
+            let (model, key) = try draft.checked()
+            guard key != nil || !model.isHosted || local.hasKey(for: model) else { return ModelDraft.noKey }
+            if let key { try local.save(key, for: model) }
+            serverProblem = nil
+            // A key that was refused can have been put right at its service, so the same one counts as a new try.
+            if model != settings.model || settings.destination != .thisMac || key != nil || local.state.hasFailed {
+                change { ($0.model, $0.destination) = (model, .thisMac) }
+                runLocal()
+                rebuild()
+            }
+            return nil
+        } catch let problem as ModelDraft.Unusable { return problem.words } catch { return error.localizedDescription }
+    }
+
+    /// - Returns: what is wrong, if it could not be removed.
+    public func forgetKey(for model: ModelChoice) -> String? {
+        do { try local?.save(nil, for: model) } catch { return error.localizedDescription }
+        if isLocal { rebuild() }
+        return nil
+    }
+
+    public func limit(usdPerDay: Double) {
+        change { $0.usdPerDay = DailyLimit.usable(usdPerDay) }
+        guard isLocal else { return }
+        runLocal()
+        rebuild()
     }
 
     public func forgetToken() {
@@ -403,7 +451,6 @@ extension LiveWish {
         live.start()
         listen()
         session.connect()
-        if isOwnApp { ownApp?.remind() }
     }
 
     private func picturesEnded(byPerson: Bool) {
@@ -454,6 +501,7 @@ extension LiveWish {
     public func quit() {
         session.shutDown()
         live.end()
+        local?.run(nil)
     }
 
     // MARK: The bar
@@ -466,7 +514,10 @@ extension LiveWish {
             isMinimised = false
             reviewRequests += 1
         case .resume: session.resume()
-        case .retry: session.connect()
+        case .retry:
+            // What was wrong may have been put right somewhere else, such as an account without credit.
+            if isLocal, local?.state.hasFailed == true { runLocal() }
+            session.connect()
         case .restart: if session.hasFailed { rebuild() }
         case .stop: session.stop()
         }
@@ -527,10 +578,39 @@ extension LiveWish {
         return true
     }
 
-    /// Puts the words of a request that was not finished back into the field. The person sends them, because some of it may
-    /// have been done already.
+    /// The connection, the screen and the microphone in whole sentences, below the bar's icons. The person opens it.
+    public var showsDetails = false
+
+    /// What the person had asked for, before a button here sent it again in other words, and what came of it until then.
+    @ObservationIgnored private var sentFor: (sent: String, asked: String, before: Trail)?
+    /// The steps of every try of the request that was not finished.
+    private var tried: Trail { session.trail.following(sentFor.flatMap { $0.sent == session.unfinished ? $0.before : nil } ?? Trail()) }
+
+    /// What a request that was not finished came to, and what can be done about it now.
+    public var notFinished: NotFinished? {
+        guard let words = session.unfinished else { return nil }
+        let canSend = usesServer && session.linkState.isReady && !session.hasFailed && lack() == nil
+        return NotFinished(asked: sentFor?.sent == words ? sentFor?.asked ?? words : words, reply: session.reply, after: session.trail, canSend: canSend)
+    }
+
+    /// A button below a request that was not finished. Each sends a request that follows from it at once, where one can be sent.
+    public func take(_ next: NextTry) {
+        guard let unfinished = notFinished, unfinished.offers.contains(next) else { return }
+        // Nothing would reach the server, so the words wait in the field for the person.
+        guard unfinished.canSend, let request = next.request(for: unfinished.asked, after: tried) else { return askAgain() }
+        lookAtPermissions()
+        if let missing = lack() { return say(missing) }
+        missing = nil
+        // To point, Maximus needs no hands.
+        if next != .showMe { sayHandsAreMissing() }
+        sentFor = (request, unfinished.asked, tried)
+        session.submit(request)
+    }
+
+    /// Puts the words for what is left of a request back into the field, for the person to send.
     public func askAgain() {
-        guard fieldText.isEmpty, let words = session.unfinished else { return }
+        guard fieldText.isEmpty, let asked = notFinished?.asked, let words = NextTry.again.request(for: asked, after: tried) else { return }
+        sentFor = (words, asked, tried)
         session.clearUnfinished()
         fieldText = words
         fieldRequests += 1

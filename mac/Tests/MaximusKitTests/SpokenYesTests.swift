@@ -129,6 +129,26 @@ import Testing
         #expect(answers.count == 1, "the next one is")
     }
 
+    /// It was too soft to begin a sentence. With a loud noise right after the card, it must not come along.
+    @Test func soundFromBeforeTheCardCouldBeReadIsNoPartOfTheAnswer() {
+        show(readFor: 420)
+        speak(ms: 100)
+        #expect(ear.starts == 1 && ear.heard <= (40 + 100) * 16, "an answer counts from 400 ms on")
+    }
+
+    /// The same while the app waits for quiet, as after a sentence that broke off.
+    @Test func norIfItCameWhileNobodyListened() {
+        show()
+        speak(ms: 400)
+        quiet(ms: 520)
+        ear.end("", isCut: true)
+        quiet(ms: 1200)
+        let starts = ear.starts
+        show("b", digest: "e", readFor: 420)
+        speak(ms: 100)
+        #expect(ear.starts == starts + 1 && ear.heard <= (40 + 100) * 16)
+    }
+
     @Test(arguments: [("a", "e"), ("b", "d")]) func aYesToACardThatChangedDoesNotCount(_ id: String, _ digest: String) {
         show()
         speak(ms: 300)
@@ -285,6 +305,44 @@ import Testing
         quiet(ms: 520)
         ear.end("yes", isCut: true)
         #expect(answers.isEmpty && link.requests == ["yes"])
+    }
+
+    /// This Mac hears a finished sentence twice, and the second text counts. But it must not agree to a step by itself.
+    @Test(arguments: ["yet", "yes but not that one", "guess", "send it"]) func aYesThatOnlyTheSecondHearingHasIsNoYes(first: String) {
+        show()
+        speak(ms: 400)
+        quiet(ms: 520)
+        ear.end(HeardWords("Yes.", first: first))
+        #expect(answers.isEmpty && link.requests == [first], "what was heard first counts, as if there were no second time")
+    }
+
+    @Test func aYesThatOnlyTheFirstHearingHasIsNoYes() {
+        show()
+        speak(ms: 400)
+        quiet(ms: 520)
+        ear.end(HeardWords("Yes, but later.", first: "yes"))
+        #expect(answers.isEmpty && link.requests == ["Yes, but later."])
+    }
+
+    @Test func aYesOfBothHearingsCounts() {
+        show()
+        speak(ms: 400)
+        quiet(ms: 520)
+        ear.end(HeardWords("Yeah, send it.", first: "yes send it"))
+        #expect(answers.map { $0["yes"] } == [true] && link.requests.isEmpty)
+    }
+
+    /// One of the two had a refusal that the other had not, so there is no text that counts.
+    @Test func ifTheTwoTextsDisagreeAboutANoThePersonIsAskedToSayItAgain() {
+        show()
+        speak(ms: 400)
+        quiet(ms: 520)
+        ear.end("", isCut: true)
+        #expect(answers.isEmpty && link.requests.isEmpty)
+        #expect(session.problem?.contains("Please say it again") == true)
+        quiet(ms: 1000)
+        say("yes")
+        #expect(answers.map { $0["yes"] } == [true], "the question is still there")
     }
 
     /// "Yes", a pause, "but not that". The answer to the first word comes only when the rest is being said.

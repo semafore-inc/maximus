@@ -42,8 +42,14 @@ class SaltedVllm(VllmModel):
         return super()._question(conversation, max_tokens, stream=stream, cache_salt=salt, **more)
 
     def _salt(self, conversation: Conversation) -> str:
-        """The same for one conversation as it grows. Its first message from the person sets it."""
+        """The same for all questions of one session, also when its conversation begins anew.
+
+        A conversation without a key has the one that its first message from the person makes.
+        """
         told = hmac.new(self._secret, digestmod=hashlib.sha256)
+        if conversation.key:
+            told.update(b"session " + conversation.key.encode())
+            return told.hexdigest()
         first = next((m for m in conversation.messages if m.role != "system"), None)
         for part in first.parts if first is not None else ():
             text = part.text if isinstance(part, Controls) else part

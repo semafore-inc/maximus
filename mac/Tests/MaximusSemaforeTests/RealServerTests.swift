@@ -131,7 +131,7 @@ struct RealServerTests {
         try await eventually { app.session.linkState == .tryingAgain("The server does not answer") }
         let second = try await RealServer(["port": .number(Double(port)), "answers": .array([.string(WholeApp.click("Bar"))])])
         try await eventually(within: 40) { app.session.linkState == .connected && app.session.bar != .offline }
-        app.session.submit("Are you back?")
+        app.session.submit("Make it a bar chart")
         try await eventually { app.world.chart == .bar }
         app.session.shutDown()
         second.end()
@@ -283,9 +283,9 @@ struct RealServerTests {
         app.session.shutDown()
     }
 
-    @Test func spokenWordsBecomeAStepBeforeTheSentenceEnds() async throws {
+    @Test func spokenWordsWaitForTheEndBeforeAnOrdinaryButton() async throws {
         let server = try await RealServer([
-            "answers": .array(["wait", .string(WholeApp.click("Bar") + "done \"It is a bar chart now.\"")]),
+            "answers": .array(["wait"] + Array(repeating: .string(WholeApp.click("Bar") + "done \"It is a bar chart now.\""), count: 3)),
             "speech": [[
                 ["at_ms": 300, "pending": "make this"], ["at_ms": 900, "settled": "make this", "pending": " a bar chart"],
                 ["at_ms": 1500, "settled": " a bar chart please"],
@@ -301,8 +301,12 @@ struct RealServerTests {
             if app.world.chart == .bar { break }
             try await Task.sleep(for: .milliseconds(50))
         }
-        #expect(app.world.chart == .bar)
-        #expect(app.session.transcript.contains("bar chart"))
+        #expect(app.world.chart != .bar, "the recogniser has not ended the sentence")
+        for _ in 0..<40 {
+            app.microphone.hear(FakeMicrophone.hum(800, loudness: 0.001))
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        try await eventually(within: 10) { app.world.chart == .bar }
         app.session.shutDown()
     }
 }

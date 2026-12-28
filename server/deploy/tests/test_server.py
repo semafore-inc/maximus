@@ -18,6 +18,8 @@ def test_a_session_behind_the_gateway(run):
                 ready = await d.ready()
                 assert ready["resumed"] is False
                 assert "hosted" not in ready  # nobody else gets the pictures
+                # Who serves the model: here nobody, and never anything of an address.
+                assert ready["revisions"]["model"] == {"name": "demo", "provider": "a stand-in, no model"}
                 d.show()
                 d.type("hello")
                 await d.task("done")

@@ -33,6 +33,12 @@ char *maximus_core_handle(maximus_core *core, const char *event_json, uint64_t n
 /* Frees a string from maximus_core_handle. NULL is fine. */
 void maximus_string_free(char *s);
 
+/*
+ * The version of this core and the commit that it was built from, such as "0.1.0 (def305f1c2ab)", with "+changes"
+ * after the commit if the source differed from it, or "0.1.0 (revision unknown)". Never NULL. Do not free it.
+ */
+const char *maximus_core_revision(void);
+
 /* Frees a core. NULL is fine. */
 void maximus_core_free(maximus_core *core);
 

@@ -23,6 +23,8 @@ class LocalTest(RealTest):
         place = cls.mac / FRAMEWORK.relative_to(MAC)
         place.parent.mkdir(parents=True)
         run("ditto", FRAMEWORK, place, check=True)
+        cls.put_server(cls.mac / ".server")
+        (cls.mac / "scripts/build-server.sh").write_text("#!/bin/sh\n")
         (cls.mac / "scripts/licences.py").write_text('#!/bin/sh\necho none > "$1"\n')
         cls.tools = cls.folder / "tools"
         cls.tools.mkdir()

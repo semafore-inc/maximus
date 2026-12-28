@@ -109,14 +109,42 @@ nightly image of 24 December 2026, and only the model differs.
 The delay is how much sound the model waits for. Computing comes on top. Nobody has published how these three behave in
 silence and noise, or whether they lose a "don't".
 
+### Models that hear a whole sentence again
+
+Nemotron keeps showing words while a person speaks. When the sentence has ended, one of these hears all of it once more
+([how](../README.md#every-sentence-is-heard-twice)). Looked up on 27 December 2026. **None of them has run here yet.**
+
+| | [Cohere Transcribe 2.0 Nano](https://huggingface.co/CohereLabs/cohere-transcribe-2.0-nano) | [Qwen3-ASR 1.7B](https://huggingface.co/Qwen/Qwen3-ASR-1.7B) | [Parakeet TDT 0.6B v3](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) |
+|---|---|---|---|
+| Licence, also for business | Apache-2.0, yes | Apache-2.0, yes | CC-BY-4.0, yes |
+| Download, with 8 bits | 473 MB, and 18 MB for llama.cpp | 2521 MB, and 18 MB for llama.cpp | 714 MB. NeMo-Speech.cpp is there |
+| Word errors, Open ASR Leaderboard (as Cohere shows it) | 5.77% | 6.15% | 6.95% |
+| The same in meetings (AMI) | 7.70% | 8.31% | 9.01% |
+| Names and numbers right, VoiceCodeBench (as Cohere shows it) | 86.6% | 86.6% | 77.7% |
+| Word errors, [an independent test](https://kingy.ai/blog/cohere-transcribe-2/) that calls the first ones equal | 9.27% | 9.63% | 9.21% |
+| Words where nobody speaks, [Hush-Bench](https://huggingface.co/datasets/udgamlabs/hush-bench) | 0.61% (maker) | 0% | 1.2% |
+| Time for 11 s of sound, [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp/tree/main/docs/models) | 222 ms on an M1 | 243 ms on an M4 Max | 60 ms on an M4 Max |
+| Can be told which words to expect | no | [yes](https://arxiv.org/html/2608.05759): errors in listed words fell from 21.6% to 11.3% | no |
+
+**We suggest Nano:** as exact as the largest ones here, small, and fast enough on an old chip. We are fairly sure of its size
+and delay, and less sure that it is the best for one person's voice, because the tests differ by less than voices do. Qwen is
+the one to try if names stay wrong. Nemotron itself, hearing the whole sentence, needs no download: with made-up voices it
+wrote 5.2% wrong words in 10 hard sentences, where it had written 8.7% live.
+
 ### Left out
 
 | Model | Why |
 |---|---|
+| Whisper large-v3-turbo | More word errors (11.8% in the independent test above), and it writes words where nobody speaks in 58% or more of Hush-Bench, unless something else finds the speech first |
+| Cohere Transcribe 2.0, 2B | A little more exact than Nano, and about three times slower |
+| Qwen3-ASR 0.6B | Not more exact than Nano, and larger |
+| SenseVoice-Small | More word errors in English (8.5% on FLEURS, Nano 5.1%) |
+| Voxtral Mini Realtime on a Mac | 1.8 s for 11 s of sound on an M4 Max |
+| Apple's SpeechTranscriber | It needs the person's permission, which an app can ask for and a program in the background hardly can. So it belongs in `mac/`. It takes no expected words, which only DictationTranscriber does |
 | Kyutai STT | Waits for 0.5 to 2.5 seconds |
-| Qwen3-ASR | Works in pieces of 5 seconds |
+| Qwen3-ASR, live | Works in pieces of 5 seconds |
 | VibeVoice | Works in pieces of about 3 seconds |
-| Cohere Transcribe, Nemotron Transcribe | Need the whole recording |
+| Cohere Transcribe, Nemotron Transcribe, live | Need the whole recording |
 | Whisper, sent piece by piece | Not made for it: it changes and invents words |
 | Parakeet unified and multitalker | English only, and the English Nemotron stands for them |
 | GigaAM Multilingual | No server for it, and it runs code from its repository |

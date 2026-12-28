@@ -180,7 +180,7 @@ import Testing
     @Test func theAppPassesOnEverythingThatItSaves() throws {
         for (file, name) in [
             ("MaximusLink/Tokens.swift", "inc.semafore.maximus.server"), ("MaximusSignIn/KeychainKeys.swift", "inc.semafore.maximus.sign-in"),
-            ("MaximusSignIn/AppKeys.swift", "inc.semafore.maximus.app-key"),
+            ("MaximusServer/ModelKeys.swift", "inc.semafore.maximus.model-key"),
         ] {
             #expect(try String(contentsOf: sources.appending(path: file), encoding: .utf8).contains("\"\(name)\""))
             #expect(Handover.ofApp.services.contains(name))
@@ -198,8 +198,7 @@ import Testing
             let text = try String(contentsOf: file, encoding: .utf8)
             let names = text.matches(of: ours).map { String($0.1) }
             used.formUnion(names + text.matches(of: places).map { String($0.1) })
-            // The file that only knows how to save an entry gets the name from another one.
-            if text.contains("kSecAttrService") && file.lastPathComponent != "KeychainEntry.swift" {
+            if text.contains("kSecAttrService") {
                 #expect(!names.isEmpty, "\(file.lastPathComponent) saves something under a name that does not begin like the others")
             }
         }

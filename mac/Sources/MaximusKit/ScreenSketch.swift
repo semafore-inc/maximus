@@ -34,7 +34,11 @@ public struct ScreenSketch: Sendable {
         }
         guard isDrawn else { return nil }
         // How bright the eye finds red, green and blue, in parts of 256.
-        return colours.map { UInt8((54 * ($0 >> 16 & 255) + 183 * ($0 >> 8 & 255) + 19 * ($0 & 255)) >> 8) }
+        return colours.map { colour in
+            let red: UInt32 = colour >> 16 & 255, green: UInt32 = colour >> 8 & 255, blue: UInt32 = colour & 255
+            let sum: UInt32 = 54 * red + 183 * green + 19 * blue
+            return UInt8(sum >> 8)
+        }
     }
 
     /// The part around the point that has to look the same, in squares to each side. It lies inside most buttons, so a frame

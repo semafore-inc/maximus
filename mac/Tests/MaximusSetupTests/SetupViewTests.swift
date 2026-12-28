@@ -57,29 +57,27 @@ import Testing
 
     /// Tab must reach every button, whatever is chosen under Keyboard in System Settings.
     @Test func theKeyboardReachesTheButtonsAndSpacePressesThem() throws {
-        let (model, press) = try keyboard(on: "hidden-apps")
+        let (model, press) = try keyboard(on: "screen-allowed-request")
+        #expect(!model.looksAlways)
         // Past the steps at the side.
         for _ in SetupStep.allCases { try press(48, "\t") }
-        for _ in 0..<3 {
-            try press(48, "\t")
-            try press(49, " ")
-        }
-        #expect(model.apps.map(\.isHidden) == [false, false, true], "each tick box once")
-        try press(48, "\t")
-        // Past "Hide another open app...".
         try press(48, "\t")
         try press(49, " ")
-        #expect(model.step == .server, "Back")
+        #expect(model.looksAlways, "the first of the two choices")
+        // Past the second one.
+        for _ in 0..<2 { try press(48, "\t") }
+        try press(49, " ")
+        #expect(model.step == .connect, "Back")
     }
 
     @Test func aPageOpenedWithTheKeyboardCanBeUsedWithIt() throws {
-        let (model, press) = try keyboard(on: "server-later")
-        for _ in 0..<8 { try press(48, "\t") }
-        try press(49, " ")
-        #expect(model.step == .hiddenApps)
-        // Past the two steps that follow it at the side.
+        let (model, press) = try keyboard(on: "ready-to-type")
         for _ in 0..<3 { try press(48, "\t") }
         try press(49, " ")
-        #expect(model.apps.first?.isHidden == false)
+        #expect(model.step == .accessibility && !model.hasShownClick)
+        // Past the step that follows it at the side.
+        for _ in 0..<2 { try press(48, "\t") }
+        try press(49, " ")
+        #expect(model.hasShownClick)
     }
 }

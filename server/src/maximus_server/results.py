@@ -8,15 +8,28 @@ from dataclasses import replace
 from . import messages as m
 from .runtime import Publish
 from .seeing import Frame
-from .stuck import Stuck
-from .tasks import Step, could_not, describe, told
-from .trying import FIELD_UNKNOWN, SCREEN_MOVED, needs_a_field
+from .state import Turn
+from .stuck import REASONS, WAYS, Stuck
+from .tasks import Step, could_not, describe, same_place, told
+from .trying import FIELD_UNKNOWN, SCREEN_MOVED, how_far, needs_a_field
 from .turned_back import note_turned_back
 
 #: How often to look whether the person has finished speaking, before they are told something.
 LISTENS_S = 0.25
 #: The device says so only of a step that did nothing.
 DID_NOTHING = frozenset({"cancelled", "stale", "refused", "denied"})
+#: So often the device may turn the same step down for the same reason. Then it is not sent like that again.
+SAME_REFUSALS = 2
+#: Why the device did not do it, for the model. Its other reasons are no fault of the step.
+_WHY = {
+    "target_not_found": "that control was not at that place",
+    "target_changed": "another control was at that place",
+    "target_not_read": "the control at that place could not be read",
+}
+_FIELD_FIRST = (
+    "Click the field first and look at the newest picture: it may have another name or place, or it takes "
+    "no text. Or take another way"
+)
 
 
 class Results(Stuck):
@@ -29,6 +42,76 @@ class Results(Stuck):
     #: Steps that the person did not change, see :meth:`_take_back`.
     _taken_back: frozenset[str] = frozenset()
     _told_waits: str | None = None  #: The request whose person has heard that we wait for the device.
+
+    _told_refused: frozenset[str] = frozenset()  #: Refusals of which the model has heard that they are final.
+
+    # ---- the same refusal again ----------------------------------------------------------------
+
+    def _refused_alike(self, action: m.Action) -> tuple[Step, ...]:
+        """The times that the device turned this same step down for the reason of the last time, in a row.
+
+        The same name at another place is another step. One that ran in between starts the count again, and
+        so does another reason. Another step in between does not, nor do new words: the device would say the
+        same.
+        """
+        same = [s for s in self._mine() if same_place(s.action, action)]
+        ran = max((s.sent for s in same if s.status == "done"), default=-1.0)
+        turned = [s for s in same if s.sent > ran and self._turned_it_down(s)]
+        reasons = [self._reasons.get(s.id) for s in turned]
+        alike = [s for s, reason in zip(turned, reasons, strict=True) if reason == reasons[-1]]
+        return tuple(alike) if reasons and reasons[-1] is not None else ()
+
+    def _turned_it_down(self, step: Step) -> bool:
+        """Whether the device did nothing because of the step itself, not for an old picture or a change."""
+        refused = step.status in ("stale", "failed") and not step.put_off
+        return refused and not (self._is_excused(step) or self._was_dropped(step))
+
+    def _leads_nowhere(self, action: m.Action, turn: Turn) -> bool:
+        """Also if the device turned it down twice, whatever ran or was said in between."""
+        return super()._leads_nowhere(action, turn) or self._is_refused_for_good(action, turn)
+
+    def _is_refused_for_good(self, action: m.Action, turn: Turn) -> bool:
+        """Whether this step is left out, because the device said the same of it twice.
+
+        The first time the model hears plainly what failed. If it writes the step again, the person is asked,
+        and their answer gives it one more try. After that the request ends with the reason.
+        """
+        if action.draws or self.task is None:
+            return False
+        alike = self._refused_alike(action)
+        if len(alike) < SAME_REFUSALS or self._asked_at > alike[-1].ended:
+            return False
+        self.counters["blocked_same_refusal"] += 1
+        turn.ended, self._go_on = "look", True  # what follows counted on this step
+        if alike[-1].id in self._told_refused or self.task.helped:
+            self._person_decides(action, turn)
+            return True
+        self._told_refused |= {alike[-1].id}
+        why = _WHY.get(self._reasons.get(alike[-1].id, ""), "it could not be done")
+        way = _FIELD_FIRST if action.kind == "type" else "Take another way"
+        self._briefing.note(
+            f"not sent: {describe(action)}. The device turned it down {len(alike)} times, each time because "
+            f"{why}, so it will not work like this. Do not write it again. {way}: {WAYS}"
+        )
+        return True
+
+    def _person_decides(self, action: m.Action, turn: Turn) -> None:
+        """The model insists on a step that the device does not take. Only the person can help now."""
+        if self.task is None:
+            return
+        self.counters["stuck_same_refusal"] += 1
+        where = self._where(action)
+        if self.task.helped:
+            self._give_up(how_far(self._mine(), action, where), self.runtime.publish, rule="same_refusal")
+            return
+        self.task = replace(self.task, helped=True, setbacks=0, misses=0, turned_down=0, insisted=0)
+        self._stop_and_ask(f"I could not {could_not(action)}{where}. Shall I try something else?", turn)
+
+    def _start_clean(self) -> None:
+        super()._start_clean()
+        self._told_refused = frozenset()
+
+    # ---- results -------------------------------------------------------------------------------
 
     def result(self, result: m.Result) -> None:
         """How an action ended."""
@@ -56,6 +139,7 @@ class Results(Stuck):
             return
         self._last_result = self._now()
         note_turned_back(step, result)
+        self._note_reading(ended, result.read)
         if ended.astray or ended.serious:
             self._wanted_again |= {ended.id}  # the check looks where the text is, or whether it is out
         self._remember_words(ended.id)
@@ -67,7 +151,14 @@ class Results(Stuck):
         """Notes how a step ended, and goes on from there."""
         self.steps[step.id] = step
         self._gate.doubtful = {k: v for k, v in self._gate.doubtful.items() if k != step.id}
-        self.log.add("result", step.task, step.rev, step=step.short, status=step.status)
+        self.log.add(
+            "result",
+            step.task,
+            step.rev,
+            step=step.short,
+            status=step.status,
+            reason=reason if reason in REASONS else None,
+        )
         if self.task is None or step.task != self.task.id:
             return
         if step.action.draws and step.status == "done":

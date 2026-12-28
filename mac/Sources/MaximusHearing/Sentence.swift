@@ -82,17 +82,25 @@ import Network
             let kind = (context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata)?.opcode
             MainActor.assumeIsolated {
                 guard let self else { return }
-                if error == nil, kind == .text, let data, self.read(data) { self.receive() } else { self.fail() }
+                // The program asks every 30 seconds whether anybody is there. macOS answers that by itself.
+                let goesOn = kind == .ping || kind == .pong || kind == .text && data.map(self.read) == true
+                if error == nil, goesOn { self.receive() } else { self.fail() }
             }
         }
     }
 
+    /// As both programs take it: 16 bits a sample.
+    static func bytes(of samples: [Float]) -> Data {
+        samples.map { Int16(max(-1, min(1, $0.isFinite ? $0 : 0)) * 32_767).littleEndian }.withUnsafeBytes { Data($0) }
+    }
+
     func hear(_ samples: [Float]) {
         guard !isOver, !isLeft, reply == nil, !samples.isEmpty else { return }
-        let sound = samples.map { Int16(max(-1, min(1, $0.isFinite ? $0 : 0)) * 32_767).littleEndian }.withUnsafeBytes { Data($0) }
+        let sound = Self.bytes(of: samples)
         waiting += sound.count
         guard waiting <= Self.most else { return fail(isStuck: true) }
         hasSound = true
+        written.hear(samples)
         queue.yield(Message(data: sound, kind: .binary))
     }
 

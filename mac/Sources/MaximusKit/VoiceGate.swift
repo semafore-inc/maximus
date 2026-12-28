@@ -1,5 +1,16 @@
 import Foundation
 
+/// How much sound from before the first loud moment goes along, at 16 kHz. Without it, the first word would lose its beginning.
+///
+/// Speech is noticed only after 60 ms that stand out from the room. With 96 made-up voices, the first sound of a sentence was up to
+/// 240 ms before that, and up to 494 ms if the first word was said softly. With real voices this was not measured.
+enum SoundBefore {
+    /// Sound that leaves this Mac, and all sound after Stop: 200 ms. The README promises that.
+    static let sent = 3_200
+    /// Sound that a recogniser on this Mac hears, and nobody else: 600 ms.
+    static let here = 9_600
+}
+
 /// The first words after Talk, while the connection is being made. They only ever leave whole: if there are too many, all of
 /// them are given up, because the end of a sentence can mean the opposite of the whole one.
 struct EarlyWords {
@@ -7,9 +18,8 @@ struct EarlyWords {
     static let most = 24_000
     /// Sound that never leaves this Mac waits for no network.
     static let mostHere = Listener.most
-    /// From before the first word, 200 ms.
-    static let before = 3_200
-
+    /// How much is kept from before the first word: see `SoundBefore`.
+    var before = SoundBefore.sent
     private(set) var samples: [Float] = []
     private(set) var isSpeech = false
 
@@ -17,7 +27,7 @@ struct EarlyWords {
     mutating func keep(_ new: [Float], isSpeech: Bool, most: Int = Self.most) -> Bool {
         samples += new
         self.isSpeech = self.isSpeech || isSpeech
-        if !self.isSpeech { samples = samples.suffix(Self.before) }
+        if !self.isSpeech { samples = samples.suffix(before) }
         return samples.count <= most
     }
 }
@@ -30,16 +40,20 @@ struct VoiceGate {
     static let block = 320
     /// One second. People breathe and think in the middle of a sentence.
     private static let quietBlocks = 50
+    /// Ten seconds. Quiet is not counted beyond that.
+    private static let longBlocks = 500
     /// 60 ms, so that a click or a knock is not enough.
     private static let loudBlocks = 3
     /// 120 ms. Semafore takes sound of that length for speech.
     private static let sureBlocks = 6
-    /// 200 ms from before the first loud moment go along, or the first word would lose its beginning.
-    private static let kept = 10
     /// Softer than this is quiet in any room.
     private static let softest: Float = 0.004
 
+    /// What it lets through never leaves this Mac, so more of it may go along from before the first word.
+    let staysHere: Bool
     private(set) var isShut = false
+    /// It was shut by Stop, and nothing was let through since.
+    private var isAfterStop = false
     /// How loud the room is by itself. Followed all the time, so that it is known when Stop comes.
     private var room: Float = 0.003
     private var rest: [Float] = []
@@ -56,23 +70,31 @@ struct VoiceGate {
     /// Half a second of quiet is enough for the end of a yes or no.
     var isSpeaking: Bool { sinceSpeech.map { $0 < Self.quietBlocks / 2 } ?? false }
 
+    /// For how long nobody has spoken, in ms. An unfinished sentence waits longer for its end than a whole one: see `Endpoint`.
+    var quietMs: UInt64 { UInt64(sinceSpeech ?? Self.longBlocks) * 20 }
+
     /// The same, and it has lasted too long for a knock.
     private(set) var isSurelySpeaking = false
 
     /// Nothing was heard for so long that whatever was being said is over.
     mutating func forgetSentence() { (run, sinceSpeech, isSurelySpeaking) = (0, nil, false) }
 
-    mutating func shut() {
-        isShut = true
+    init(staysHere: Bool = false) { self.staysHere = staysHere }
+
+    mutating func shut(byStop: Bool = false) {
+        (isShut, isAfterStop) = (true, isAfterStop || byStop)
         forget()
     }
 
     /// Something new begins, whatever was heard before.
     mutating func open() {
-        isShut = false
+        (isShut, isAfterStop) = (false, false)
         forget()
         forgetSentence()
     }
+
+    /// Nothing from before now goes along with what is said next.
+    mutating func forgetSound() { recent = [] }
 
     private mutating func forget() {
         (recent, quiet, loud) = ([], 0, 0)
@@ -100,13 +122,14 @@ struct VoiceGate {
         defer { room = level < room ? level : room + (level - room) * 0.002 }
         let isLoud = level > max(Self.softest, room * 3)
         run = isLoud ? run + 1 : 0
-        sinceSpeech = run >= Self.loudBlocks ? 0 : sinceSpeech.map { min($0 + 1, Self.quietBlocks) }
+        sinceSpeech = run >= Self.loudBlocks ? 0 : sinceSpeech.map { min($0 + 1, Self.longBlocks) }
         isSurelySpeaking = run >= Self.sureBlocks || isSurelySpeaking && isSpeaking
         return isLoud
     }
 
     private mutating func wait(_ part: [Float], _ isLoud: Bool) -> [Float] {
-        recent = Array((recent + [part]).suffix(Self.kept + Self.loudBlocks))
+        let before = staysHere && !isAfterStop ? SoundBefore.here : SoundBefore.sent
+        recent = Array((recent + [part]).suffix(before / Self.block + Self.loudBlocks))
         loud = isLoud ? loud + 1 : 0
         if !isLoud { quiet += 1 } else if quiet < Self.quietBlocks { quiet = 0 }
         guard quiet >= Self.quietBlocks, loud >= Self.loudBlocks else { return [] }

@@ -104,7 +104,7 @@ def test_the_person_gets_one_short_question():
 
 @pytest.mark.parametrize("words", ["yes", "ja, nochmal", "sí, otra vez", "send it to Anna once more"])
 def test_a_clear_yes_lets_it_out_once_more(words):
-    s = run(SENDEN, after_the_question(words), wants="yes")
+    s = run("mode do\n" + SENDEN, after_the_question(words), wants="yes")
     assert len(s.actions) == 2
 
 

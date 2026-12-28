@@ -8,6 +8,7 @@ build_app() {
   root="$(cd "$here/.." && pwd)"
   export RUSTFLAGS="--remap-path-prefix=$HOME=/build --remap-path-prefix=$root=/maximus"
   CARGO_BUILD_JOBS="$jobs" sh "$here/scripts/build-core.sh" --universal
+  sh "$here/scripts/build-server.sh" arm64 x86_64
   # The client library can be in any folder.
   set --
   [ -z "${MAXIMUS_CLIENT:-}" ] || set -- -Xswiftc -file-prefix-map -Xswiftc "$(cd "$MAXIMUS_CLIENT" && pwd)=/client"

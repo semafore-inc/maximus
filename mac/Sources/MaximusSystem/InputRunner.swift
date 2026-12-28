@@ -66,18 +66,21 @@ public final class InputRunner: @unchecked Sendable {
             // An app reacts when a key goes down, and may be done before it comes up.
             var keyAt: UInt64?
             func end(_ end: End) { done(end, keyAt ?? SystemClock.now) }
+            // A modifier and its key are one press, so nothing is looked at in between.
+            var isMidShortcut = false
             for step in steps {
                 if case .wait(let ms) = step {
                     usleep(UInt32(ms) * 1000)
                     continue
                 }
-                if sent > 0, step.doesSomething(inDrag: isDrag), !mayGoOn(step) {
+                if sent > 0, !isMidShortcut, step.doesSomething(inDrag: isDrag), !mayGoOn(step) {
                     cut(only: started)
                     return end(.cut(partial: true))
                 }
                 let now = SystemClock.now
                 if send(step, started, isDrag) {
                     sent += 1
+                    isMidShortcut = step.holdsModifier
                     if step.isKeyPress { keyAt = now }
                 } else {
                     return end(.cut(partial: sent > 0))
@@ -100,7 +103,8 @@ public final class InputRunner: @unchecked Sendable {
     private func letGo() {
         round += 1
         if let held { held.hasMoved && !retreat.startIsClickable ? takeBack(held) : letGoElsewhere(held) }
-        for key in heldKeys { events.post(.keyUp(key, [])) }
+        // The last one first, so that a modifier comes up after its key.
+        for key in heldKeys.reversed() { events.post(.keyUp(key, [])) }
         held = nil
         heldKeys = []
     }
@@ -138,7 +142,7 @@ public final class InputRunner: @unchecked Sendable {
             case .keyUp(let key, _): heldKeys.removeAll { $0 == key }
             case .drag(let point), .rightDrag(let point):
                 if let held, held.isDrag, hypot(point.x - held.start.x, point.y - held.start.y) >= Held.smallestDrag { self.held?.hasMoved = true }
-            case .text, .scroll, .wait, .move: break
+            case .text, .stroke, .scroll, .wait, .move: break
             }
             return true
         }
@@ -149,16 +153,19 @@ extension InputStep {
     /// Types, presses, scrolls or drops something, so the world is looked at once more before it.
     func doesSomething(inDrag isDrag: Bool) -> Bool {
         switch self {
-        case .text, .keyDown, .press, .scroll: true
+        case .text, .stroke, .keyDown, .press, .scroll: true
         case .release: isDrag
         default: false
         }
     }
 
+    /// Holds a modifier down for the key that follows.
+    var holdsModifier: Bool { if case .keyDown(let key, _) = self { KeyNames.modifierKeys.contains { $0.code == key } } else { false } }
+
     /// Presses a key, also for text.
     var isKeyPress: Bool {
         switch self {
-        case .text, .keyDown: true
+        case .text, .stroke, .keyDown: true
         default: false
         }
     }

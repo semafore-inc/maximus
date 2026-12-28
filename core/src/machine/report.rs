@@ -26,6 +26,7 @@ pub(super) struct Known {
     /// The last picture before it ended, if the app said which one. Only a later one can show what the action did. Without
     /// it, that is one after the newest.
     pub frame: Option<u64>,
+    pub facts: Option<Value>,
     /// The control that was really there.
     pub target: Option<Value>,
     /// It types or presses a key, and no text field had the keyboard.
@@ -43,6 +44,7 @@ impl Known {
         let is_on_a_control = types || matches!(action.kind, Kind::Click { .. } | Kind::Drag { .. });
         Self {
             frame: None,
+            facts: None,
             target: (is_on_a_control && seen.at.found).then(|| controls::named(&seen.at)),
             no_field: types && !safety::takes_text(&seen.at),
             check: None,
@@ -78,6 +80,10 @@ impl Core {
 
     pub(super) fn settle_with(&mut self, id: &str, ending: Ending, reason: &str, known: &Known) {
         self.names.insert(short_hash(id), Some((ending, known.serious_if(ending))));
+        if self.is_here(id) {
+            // The server did not propose it, so it gets no result.
+            return self.end_here(ending);
+        }
         if !self.online {
             self.ended_offline.push_back(id.to_owned());
             if self.ended_offline.len() > MAX_UNSENT {
@@ -109,6 +115,9 @@ impl Core {
             }
             if let Some(serious) = known.serious_if(ending) {
                 fields.insert("serious".to_owned(), json!(serious));
+            }
+            if let Some(facts) = &known.facts {
+                fields.insert("now".to_owned(), facts.clone());
             }
             if known.no_field {
                 fields.insert("no_field".to_owned(), json!(true));
@@ -169,8 +178,10 @@ impl Core {
         self.tell_epoch();
         let ended = std::mem::take(&mut self.ended_offline);
         let under_way = self.running.iter().map(|r| &r.action).chain(self.queue.iter().map(|i| &i.action));
-        let waiting: Vec<String> = ended.into_iter().chain(under_way.map(|a| a.id.clone())).collect();
-        let mut payload = json!({"v": 1, "epoch": self.epoch, "waiting": waiting});
+        // The server never heard of a step that the device began by itself.
+        let known = |id: &String| !self.is_here(id);
+        let waiting: Vec<String> = ended.into_iter().chain(under_way.map(|a| a.id.clone())).filter(known).collect();
+        let mut payload = json!({"v": 1, "epoch": self.epoch, "waiting": waiting, "untargeted_type": true});
         if let (Some(fields), Some(resume)) = (payload.as_object_mut(), resume) {
             fields.insert("resume".to_owned(), json!(resume));
         }

@@ -16,7 +16,7 @@ def told(s):
 
 def test_the_last_piece_comes_with_the_whole_sentence():
     async def scene(s):
-        await s.say("archive this", "archive this message", gap=0.6)
+        await s.say("archive this", "archive this message", gap=0.9)
 
     s = play(scene, [ARCHIVE + "done", "done"], then="done")
     last = next(text for text in told(s) if "(finished)" in text)
@@ -26,7 +26,7 @@ def test_the_last_piece_comes_with_the_whole_sentence():
 
 def test_an_end_without_a_new_word_comes_with_it_too():
     async def scene(s):
-        await s.say("archive this", "archive this message", "archive this message", gap=0.6)
+        await s.say("archive this", "archive this message", "archive this message", gap=0.9)
 
     s = play(scene, [ARCHIVE + "done", "wait", "done"], then="done")
     assert any("heard (finished): nothing more" in text and WHOLE in text for text in told(s))

@@ -13,8 +13,8 @@ The events and effects are in the [contract](../contract/README.md). The rules i
 core/scripts/build-macos.sh
 ```
 
-This builds `core/target/macos/lib/libmaximus_core.a` for Apple silicon, with the header and a module map for Swift in
-`core/target/macos/include/`. Add `--intel` for one file that also runs on Intel.
+This builds `core/target/macos/lib/libmaximus_core.a` for this kind of Mac, with the header and a module map for Swift in
+`core/target/macos/include/`. Add `--intel` for one file that runs on Apple silicon and Intel.
 
 - Call one core from a single serial queue. It has no locks.
 - Pass a time that never goes back, such as the time since the computer started.

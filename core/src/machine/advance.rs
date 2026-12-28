@@ -100,7 +100,7 @@ impl Core {
     /// A server that is there reports at least every 20 seconds, also while it waits for the person. If it is known to be
     /// away, and does not get the screen, it has nothing to be silent about.
     pub(super) fn silence_counts(&self) -> bool {
-        self.online && self.asks.is_open() && (self.shows_screen() || !self.unreachable)
+        self.online && self.asks.needs_server() && (self.shows_screen() || !self.unreachable)
     }
 
     /// The approval on the screen.
@@ -219,6 +219,10 @@ impl Core {
         // The person said no to just this. That it needs no question any more does not make it a yes.
         if is_denied(&self.denied, &item.action, &seen) {
             return self.finish_first(Ending::Denied, "already_denied");
+        }
+        if level != Level::Navigate && self.here.as_ref().is_some_and(|here| here.id == item.action.id) {
+            // Only what moves the view runs without the server, and without a question.
+            return self.finish_first(Ending::Cancelled, "");
         }
         let from_partial = item.action.from_partial;
         if item.approved.take().is_some_and(|approved| approved == approval::digest(&item.action, &seen)) {

@@ -93,6 +93,37 @@ class LicencesTest(unittest.TestCase):
         ]}
         self.assertEqual(licences.swift_packages(tree), [("A", "/a"), ("B", "/b")])
 
+    def python_server(self, licence="License-Expression: MIT", text="LICENSE"):
+        package = Path(self.folder) / "server/lib/python3.13/site-packages/small-1.0.dist-info"
+        (package / "licenses").mkdir(parents=True)
+        (package / "METADATA").write_text(f"Name: small\nVersion: 1.0\n{licence}\n\nLicense: words of its description\n")
+        if text:
+            (package / "licenses" / text).write_text("Permission of small")
+        return Path(self.folder) / "server"
+
+    def test_python_and_its_packages_are_named_once_for_both_kinds_of_mac(self):
+        server = self.python_server()
+        parts = "\n".join(licences.python_parts([server, server]))
+        self.assertEqual(parts.count("Permission of small"), 1)
+        self.assertIn("PYTHON SOFTWARE FOUNDATION LICENSE", parts)
+        self.assertIn("openssl-3, a part of Python", parts)
+        self.assertEqual(licences.python_parts([]), [])
+
+    def test_a_package_under_mozillas_licence_says_where_its_source_is(self):
+        self.assertIn("https://pypi.org/project/small/1.0/#files", licences.python_parts([self.python_server("License: MPL-2.0")])[-1])
+
+    def test_a_python_package_that_nobody_looked_at_stops_the_build(self):
+        with self.assertRaisesRegex(licences.Problem, "nobody has looked"):
+            licences.python_parts([self.python_server("License: GPL-3.0")])
+
+    def test_a_python_package_without_a_text_stops_the_build(self):
+        with self.assertRaisesRegex(licences.Problem, "no licence text"):
+            licences.python_parts([self.python_server(text=None)])
+
+    def test_a_folder_without_a_server_stops_the_build(self):
+        with self.assertRaisesRegex(licences.Problem, "no server"):
+            licences.python_parts([self.folder])
+
 
 if __name__ == "__main__":
     unittest.main()

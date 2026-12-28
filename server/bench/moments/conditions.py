@@ -53,6 +53,10 @@ class Conditions:
     #: From the end of the silence to the final text. Measured with the same one.
     final: Spread = Spread(0.132, 0.306)
     silence: float = 0.5  #: The Mac app takes a sentence for finished after this long.
+    #: Whether the recogniser writes a full stop after the last word of a sentence, with that word. The app
+    #: then takes the sentence for finished sooner. Nemotron is asked for punctuation. Whether it writes the
+    #: full stop that early was not measured, so it is off unless asked for.
+    full_stops: bool = False
     misheard: float = 0.0  #: How often a word is first shown as another one. Assumed.
     #: Until a hosted model has answered. Measured over one morning.
     answer: Spread = Spread(0.93, 1.83)

@@ -1,0 +1,40 @@
+name: Something does not work
+description: Maximus did the wrong thing, or nothing
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. **Please attach no picture of your real screen, no key and no recording.** Made-up examples are perfect.
+  - type: textarea
+    id: happened
+    attributes:
+      label: What did you ask for, and what happened?
+      placeholder: I said "open my calendar". It opened Reminders and said that it was done.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should have happened?
+    validations:
+      required: true
+  - type: textarea
+    id: versions
+    attributes:
+      label: Versions
+      description: In the app, press Settings > About > Copy, and paste it here. If the app does not build, paste what ./start.sh --check says.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Mac and macOS
+      placeholder: MacBook Air M3, macOS 26.2
+  - type: textarea
+    id: log
+    attributes:
+      label: Log, if it helps
+      description: The end of ~/Library/Logs/Maximus/server.log, or of mac/.build/start.log if the build failed. Look through it before you paste it.
+      render: text
