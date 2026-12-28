@@ -60,6 +60,11 @@ elif me == "codesign" and "--library-constraint" in args:
 elif me == "swift":
     print((folder / "public").read_text())
 elif me == "hdiutil":
+    busy = folder / "busy"
+    if busy.exists() and int(busy.read_text()) > 0:
+        busy.write_text(str(int(busy.read_text()) - 1))
+        if "-quiet" not in args: print("hdiutil: create failed - Resource busy", file=sys.stderr)
+        sys.exit(1)
     source = Path(args[args.index("-srcfolder") + 1])
     kept = folder / "image"
     shutil.rmtree(kept, ignore_errors=True); shutil.copytree(source, kept, symlinks=True)
@@ -78,7 +83,7 @@ class ReleaseTest(unittest.TestCase):
         self.tools, self.out, self.temporary = (self.folder / n for n in ("tools", "out", "tmp"))
         for folder in (self.tools, self.out, self.temporary):
             folder.mkdir()
-        for name in ("security", "codesign", "xcrun", "swift", "hdiutil", "generate_appcast", "sign_update", "spctl", "cargo", "rustup", "rustc", "git"):
+        for name in ("security", "codesign", "xcrun", "swift", "hdiutil", "sleep", "generate_appcast", "sign_update", "spctl", "cargo", "rustup", "rustc", "git"):
             (self.tools / name).write_text(STAND_IN)
             (self.tools / name).chmod(0o755)
         (self.tools / "certificate").write_text(CERTIFICATE)
@@ -132,6 +137,7 @@ class ReleaseTest(unittest.TestCase):
         self.assertEqual(self.results(), [name, f"{name}.sha256"])
         self.assertIn("TRIAL COPY", self.said)
         self.assertEqual({c["tool"] for c in self.calls()}, {"codesign", "hdiutil"})
+        self.assertNotIn("created:", self.said)
         for call in self.calls("codesign"):
             if "--sign" in call["args"]:
                 self.assertEqual(call["args"][call["args"].index("--sign") + 1], "-")
@@ -150,6 +156,20 @@ class ReleaseTest(unittest.TestCase):
 
     def test_a_release_must_be_signed(self):
         self.assertNotEqual(self.finish(MAXIMUS_REQUIRE_SIGNED="1"), 0)
+        self.assertEqual(self.results(), [])
+
+    def test_a_disk_that_is_busy_for_a_moment_ends_no_release(self):
+        """macOS says that now and then, above all on GitHub's Macs."""
+        (self.tools / "busy").write_text("2")
+        self.assertEqual(self.finish(), 0, self.said)
+        self.assertEqual(len(self.calls("hdiutil")), 3)
+        self.assertIn(f"Maximus-{VERSION}-trial.dmg", self.results())
+
+    def test_an_image_that_cannot_be_made_says_why(self):
+        (self.tools / "busy").write_text("99")
+        self.assertNotEqual(self.finish(), 0)
+        self.assertIn("Resource busy", self.said)
+        self.assertEqual(len(self.calls("hdiutil")), 5)
         self.assertEqual(self.results(), [])
 
     def test_a_release_needs_nothing_from_apple(self):
